@@ -104,7 +104,11 @@ As rotas de leituras são:
 
 No Compose, consulte `http://localhost:3001/get/alagamento`. No Kubernetes, use `http://localhost:30080/alagamento/get/alagamento`: Traefik seleciona a API e remove o primeiro prefixo.
 
-GETs não precisam de body. Os GETs atuais retornam listas; filtros, agregações e paginação não fazem parte dos endpoints implementados.
+GETs não precisam de body. As consultas de histórico retornam listas. Qualidade do ar também oferece `GET /get/qualidade-ar/media-estacoes`, que calcula média de PM2.5 e quantidade de leituras por estação, com período opcional `de`/`ate`.
+
+Pelo Ingress: `http://localhost:30080/qualidade-ar/get/qualidade-ar/media-estacoes`. Sem datas, consulta as últimas 24 horas; aceita ISO com fuso, início inclusivo e fim exclusivo. Retorna `de`, `ate`, unidade `µg/m³` e lista `estacoes` (vazia quando não há PM2.5 no período). Essa agregação é feita no PostgreSQL, sem cache; o Redis continua atendendo o cadastro de sensores.
+
+Veja [contrato e exemplo da consulta agregada](docs/consulta-agregada.md).
 
 ### Sensores, medidas e unidades
 
@@ -232,9 +236,9 @@ O script constrói cinco imagens do projeto. Elas precisam estar disponíveis ao
 
 | Componente | Imagem | Organização |
 |---|---|---|
-| Alagamento | `aps-alagamento:etapa4-v1` | Deployment + Service; 2–10 réplicas |
-| Qualidade do ar | `aps-qualidade-ar:etapa4-v1` | Deployment + Service; 2–10 réplicas |
-| Trânsito | `aps-transito:etapa4-v1` | Deployment + Service; 2–10 réplicas |
+| Alagamento | `aps-alagamento:etapa4-v2` | Deployment + Service; 2–10 réplicas |
+| Qualidade do ar | `aps-qualidade-ar:etapa4-v2` | Deployment + Service; 2–10 réplicas |
+| Trânsito | `aps-transito:etapa4-v2` | Deployment + Service; 2–10 réplicas |
 | Migrations | `aps-migrate:etapa3-v5` | Job e initContainers de verificação |
 | Worker | `aps-worker:etapa3-v5.1` | Deployment + Service de health; uma réplica |
 | PostgreSQL | `postgres:16.14-bookworm` | StatefulSet + Service + PVC de 1 GiB |
@@ -380,7 +384,9 @@ python scripts/desempenho/graficos.py evidencias/desempenho/ID_DA_EXECUCAO
 
 São gerados P50/P95/P99 de respostas válidas, sucessos e falhas por segundo, taxa de erros e réplicas desejadas/prontas, além de gráficos por número de trabalhadores e PDF consolidado. O coletor registra X-Pod/X-Versao, CPU/memória de todos os pods, série por segundo com horário UTC e resumo por degrau/repetição.
 
-O perfil base usa degraus 1, 2, 4, 8, 16, 32 e 64, 25 segundos cada, 5 de aquecimento descartados e três repetições. Exige uma réplica das três APIs, HPA removido e imagens atualizadas com X-Pod; **o script só verifica, não prepara nem altera o cluster**. A medição real de saturação e a conclusão do gargalo continuam necessárias para preencher a ficha. Para o procedimento, veja [linha de base e evidências](docs/desempenho.md#linha-de-base-da-etapa-4).
+O perfil base usa degraus 1, 2, 4, 8, 16, 32 e 64, 25 segundos cada, 5 de aquecimento descartados e três repetições. Exige uma réplica das três APIs, HPA removido e imagens atualizadas com X-Pod; **o script só verifica, não prepara nem altera o cluster**. É possível encerrar a sequência antes quando a saturação já apareceu, registrando a justificativa. Para o procedimento, veja [linha de base e evidências](docs/desempenho.md#linha-de-base-da-etapa-4).
+
+Cada repetição é executada separadamente. Antes de iniciá-la, o coletor exige prontidão estável pelo Ingress e CPU de até 100m nas APIs, gateway e banco durante 20 segundos contínuos; o prazo padrão de recuperação é 180 segundos. Essa espera fica fora da medição e é registrada em `recuperacao.csv`. O consolidado preserva também os CSVs originais em `repeticao-1/`, `repeticao-2/` e `repeticao-3/`.
 
 ~~~sh
 # Somente depois de preparar a linha de base conforme o guia:
@@ -393,7 +399,23 @@ python scripts/desempenho/graficos.py evidencias/desempenho/ID_DA_EXECUCAO --pub
 
 O perfil progressivo continua disponível separadamente, com HPA permitido. A validação curta não comprova capacidade máxima ou crescimento automático. CSVs brutos são preservados e a análise não inventa gargalos: candidatos a degradação são indicativos para revisar as medições. Veja [instalação no Windows, perfis, arquivos e interpretação](docs/desempenho.md).
 
-A [campanha real da Etapa 4, de 13/11/2026](evidencias/base/etapa4-20261113T134526Z/README.md) inclui distribuição por pod, base POST/GET, gráficos, CSVs e evidência de CPU/throttling. Os testes identificaram degradação e reinícios do gateway nos extremos; a análise registra também o efeito da recuperação entre repetições. As APIs estão na imagem etapa4-v1 e os HPAs foram restaurados após a medição.
+A [campanha revisada da Etapa 4, de 13/11/2026](evidencias/base/etapa4-estavel-20261113T174139Z/README.md) inclui distribuição por pod, três repetições POST/GET com recuperação controlada, gráficos, CSVs e evidência de CPU/throttling. O GET mede a agregação real de PM2.5 por estação, sem cache e com período fixo. A degradação apareceu nos primeiros degraus; a sequência encerrou em oito trabalhadores por API. Os dados apontam o gateway como gargalo dominante dos POSTs e o banco na consulta agregada. As APIs estão na imagem `etapa4-v2`; os três HPAs e duas réplicas por API foram restaurados.
+
+O [guia de preenchimento da ficha da Etapa 4](docs/project/ficha-etapa4-preenchimento.md) relaciona os 13 itens às evidências e traz os números da demonstração. Revise o `.gitignore` ao selecionar resultados para inclusão no Git; as pastas locais de carga são ignoradas.
+
+### Experimentos da Etapa 5
+
+O [procedimento da Etapa 5](docs/experimentos-etapa5.md) prepara um segundo cluster kind de três nós, com dados próprios, preservando o Kubernetes atual. O runner mede escala manual 1/2/4/8, HPA em rampa, exclusão de pod, drenagem de worker, rolling update/undo e cache com/sem, registrando eventos e restaurando a configuração ao terminar. As imagens de demonstração diferem na identificação de versão, mantendo o contrato HTTP.
+
+```sh
+python3 scripts/desempenho/preparar_etapa5.py
+python scripts/desempenho/experimentos.py
+python scripts/desempenho/analisar_etapa5.py evidencias/desempenho/etapa5-ID --publicar evidencias/etapa5/etapa5-ID
+```
+
+O laboratório responde em `http://localhost:30081` e usa kubeconfig exclusivo em `.local/etapa5/kubeconfig`, ignorado no Git. O analisador gera tabelas e gráficos, incluindo ganho medido versus ideal, tempos de recuperação e coexistência de versões. A evidência selecionada deve ser revisada e versionada pelo grupo; resultados ausentes não são substituídos por zero.
+
+A [campanha validada de 13 e 14/11/2026](evidencias/etapa5/etapa5-validada-20261114T172648Z/README.md) reúne os cinco experimentos. Veja a [ficha preenchida](output/pdf/ficha-etapa5-preenchida.pdf) e o [resumo para o grupo](docs/project/status-etapa5.md). O HPA chegou a dez réplicas prontas; rolling update/undo tiveram zero falhas, e o ensaio sem preStop registrou 16. Os arquivos selecionados passaram na auditoria dos relógios e preservam sua origem; commit/envio continuam pendentes de revisão do grupo.
 
 Para testar os scripts sem cluster:
 

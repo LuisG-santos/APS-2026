@@ -1,6 +1,6 @@
 import type { TipoSensorQualidadeAr } from '@prisma/client'
 import { isFiniteNumber, parseSensorTimestamp } from '../../shared/validation.js'
-import type { QualidadeArBody, MedidaQualidadeAr } from '../contracts.js'
+import type { QualidadeArBody, MedidaQualidadeAr, MediaEstacoesQuery } from '../contracts.js'
 import { ErroQualidadeAr } from '../errors.js'
 import type { LeiturasRepository } from '../repositories/leituras.repository.js'
 import type { SensoresRepository } from '../repositories/sensores.repository.js'
@@ -18,8 +18,16 @@ function medidaParaSensor(body: QualidadeArBody, tipo: TipoSensorQualidadeAr): M
   }
 }
 
-export function createLeiturasService(leituras: LeiturasRepository, sensores: SensoresRepository) {
+export function createLeiturasService(leituras: LeiturasRepository, sensores: SensoresRepository, agora = () => new Date()) {
   return {
+    async mediasPorEstacao(query: MediaEstacoesQuery) {
+      const ate = query.ate === undefined ? agora() : parseSensorTimestamp(query.ate)
+      const de = query.de === undefined ? (ate && new Date(ate.getTime() - 24 * 60 * 60 * 1000)) : parseSensorTimestamp(query.de)
+      if (!de || !ate || de >= ate) {
+        throw new ErroQualidadeAr('PERIODO_INVALIDO', 'de e ate devem ser datas ISO validas com fuso; de deve ser anterior a ate')
+      }
+      return { de, ate, estacoes: await leituras.mediasPorEstacao(de, ate) }
+    },
     listar() {
       return leituras.listar()
     },

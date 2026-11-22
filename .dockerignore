@@ -2,6 +2,7 @@
 **/dist
 **/generated
 .git
+.local
 **/.env
 **/.env.*
 !**/.env.example

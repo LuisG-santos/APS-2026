@@ -19,7 +19,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 from graficos import ler_resultados, salvar_resumo, percentis
 
@@ -151,11 +151,31 @@ def dados_leitura(sensor, rng):
     return {"sensorId": sensor["id"], "timestamp": agora(), sensor["campo"]: valor}
 
 
-def medir_leitura(cliente, api, sensor, etapa, origem, metodo="POST", rota=None, rng=None):
+def validar_media_estacoes(resposta, rota):
+    if not isinstance(resposta,dict) or resposta.get('unidade')!='µg/m³': return False
+    de,ate=data_iso(resposta.get('de')),data_iso(resposta.get('ate'))
+    estacoes=resposta.get('estacoes')
+    if de is None or ate is None or de>=ate or not isinstance(estacoes,list): return False
+    nomes=set()
+    for e in estacoes:
+        if (not isinstance(e,dict) or not isinstance(e.get('estacao'),str) or not e['estacao'].strip() or
+            e['estacao'] in nomes or type(e.get('quantidade')) is not int or e['quantidade']<1 or
+            type(e.get('mediaMp25')) not in (int,float) or not math.isfinite(e['mediaMp25'])): return False
+        nomes.add(e['estacao'])
+    parametros=parse_qs(urlsplit(rota).query,keep_blank_values=True)
+    return all(len(parametros[k])==1 and data_iso(parametros[k][0])==data_iso(resposta[k])
+               for k in ('de','ate') if k in parametros)
+
+
+def medir_leitura(cliente, api, sensor, etapa, origem, metodo="POST", rota=None, rng=None, limite_envio=None):
     dados = dados_leitura(sensor, rng or random.Random()) if metodo == "POST" else None
     rota = rota or "/" + api + ("/send/" + api if metodo == "POST" else "/get/sensores")
     inicio_utc = agora()
     inicio = time.perf_counter()
+    # A preparação do JSON pode atravessar a fronteira do degrau.
+    # Nesse caso, não inicia HTTP com a concorrência da etapa anterior.
+    if limite_envio is not None and inicio >= limite_envio:
+        return None
     status, conteudo, erro = "", b"", ""
     try:
         status, conteudo = cliente.enviar(metodo, rota, dados)
@@ -177,6 +197,8 @@ def medir_leitura(cliente, api, sensor, etapa, origem, metodo="POST", rota=None,
                 try:
                     resposta = json.loads(conteudo)
                     valido = isinstance(resposta, (list, dict))
+                    if urlsplit(rota).path=='/qualidade-ar/get/qualidade-ar/media-estacoes':
+                        valido=validar_media_estacoes(resposta,rota)
                     if rota == "/" + api + "/get/sensores":
                         valido = isinstance(resposta, list) and all(
                             isinstance(s, dict) and id_valido(s.get("id")) and
@@ -270,13 +292,51 @@ def preparar_sensores(cliente, apis, run_id, interromper, registrar, estacoes=3)
     return sensores
 
 
-def etapas_perfil(perfil, duracao=30, concorrencia=2, degraus=None, repeticoes=3, aquecimento=5):
+def reutilizar_sensores(cliente, apis, caminho):
+    """Reusa cadastro validado; permite comparar exatamente o mesmo conjunto de dados."""
+    conteudo = json.loads(Path(caminho).read_text(encoding='utf-8'))
+    origem = conteudo.get('sensores') if isinstance(conteudo,dict) else None
+    if not isinstance(origem,dict):raise ValueError('Arquivo sem cadastro de sensores')
+    sensores = {}
+    for api in apis:
+        status, conteudo = cliente.enviar('GET','/'+api+'/health/ready')
+        if status!=200 or json.loads(conteudo).get('status')!='ready':
+            raise RuntimeError('Readiness indisponível: '+api)
+        status, conteudo = cliente.enviar('GET','/'+api+'/get/sensores')
+        lista = json.loads(conteudo)
+        if status!=200 or not isinstance(lista,list):raise RuntimeError('Cadastro indisponível: '+api)
+        anteriores = origem.get(api)
+        tipos = {tipo for tipo,_,_ in APIS[api]['medidas']}
+        if (not isinstance(anteriores,list) or len(anteriores)!=len(tipos) or
+                not all(isinstance(s,dict) and isinstance(s.get('tipo'),str) for s in anteriores) or
+                {s['tipo'] for s in anteriores}!=tipos):
+            raise ValueError('Arquivo deve ter um sensor por tipo: '+api)
+        sensores[api]=[]
+        for tipo,campo,valor in APIS[api]['medidas']:
+            s=next(s for s in anteriores if s['tipo']==tipo)
+            if not id_valido(s.get('id')) or not any(all(c.get(k)==s.get(k) for k in
+                    ('id','nome','tipo','estacao') if k in s) for c in lista if isinstance(c,dict)):
+                raise ValueError('Sensor reutilizado não corresponde ao cadastro: '+api+'/'+tipo)
+            sensores[api].append({**s,'campo':campo,'valor':valor})
+    return sensores
+
+
+def etapas_perfil(perfil, duracao=30, concorrencia=2, degraus=None, repeticoes=3, aquecimento=5,
+                  rampa_inicio=1, rampa_fim=8, rampa_segundos=120, patamar=120, recuperacao=180):
     if perfil == "curto":
         return [{"nome": "curto", "duracao_s": duracao, "concorrencia_por_api": concorrencia}]
     if perfil == "base":
         return [{"nome": "r{}-c{}".format(r, n), "duracao_s": duracao,
                  "concorrencia_por_api": n, "repeticao": r, "aquecimento_s": aquecimento}
                 for r in range(1, repeticoes + 1) for n in (degraus or [1, 2, 4, 8, 16, 32, 64])]
+    if perfil == 'rampa':
+        # Cada segundo tem uma concorrencia definida; laço fechado por trabalhador.
+        etapas = [{'nome':'rampa-'+str(s+1),'duracao_s':1,
+                   'concorrencia_por_api':rampa_inicio+int((rampa_fim-rampa_inicio)*s/max(1,rampa_segundos-1))}
+                  for s in range(rampa_segundos)]
+        if patamar: etapas.append({'nome':'patamar','duracao_s':patamar,'concorrencia_por_api':rampa_fim})
+        if recuperacao: etapas.append({'nome':'recuperacao','duracao_s':recuperacao,'concorrencia_por_api':0})
+        return etapas
     return [{"nome": "carga-" + str(n), "duracao_s": 120, "concorrencia_por_api": n}
             for n in (2, 8, 16)] + [
                 {"nome": "recuperacao", "duracao_s": 180, "concorrencia_por_api": 0}]
@@ -351,12 +411,68 @@ def salvar_json(caminho, dados):
     temporario.replace(caminho)
 
 
+def aguardar_recuperacao(args, interromper, consulta_k8s, consulta_recursos, repeticao, registrar):
+    """Sem POSTs: saúde pelo Ingress e CPU baixa por um intervalo contínuo."""
+    inicio = time.perf_counter()
+    estavel_desde = None
+    assinatura_anterior = None
+    cliente = ClienteHTTP(args.base_url, min(2,args.timeout))
+    necessarios = [v['deployment'] for v in APIS.values()] + ['aps-gateway','banco']
+    try:
+        while time.perf_counter()-inicio < args.recuperacao_timeout:
+            if interromper.is_set(): raise InterruptedError()
+            saudavel = False;erro = '';cpu_max = ''
+            try:
+                verificar_base(consulta_k8s(args.contexto,args.namespace,list(APIS)),APIS)
+                pods=[]
+                for api in APIS:
+                    status,corpo=cliente.enviar('GET','/'+api+'/health/ready')
+                    resposta=json.loads(corpo)
+                    if status!=200 or not isinstance(resposta,dict) or resposta.get('status')!='ready' or not cliente.cabecalhos.get('pod'):
+                        raise RuntimeError('Readiness/X-Pod indisponível: '+api)
+                    pods.append(cliente.cabecalhos['pod'])
+                recursos=consulta_recursos(args.contexto,args.namespace)
+                cpus=[]
+                for app in necessarios:
+                    amostras=[r for r in recursos if not r['erro'] and r['pod'].startswith(app+'-') and r['cpu_m']!='']
+                    if not amostras: raise RuntimeError('CPU indisponível: '+app)
+                    cpus.extend(float(r['cpu_m']) for r in amostras)
+                cpu_max=max(cpus)
+                if any(not math.isfinite(v) or v<0 for v in cpus): raise RuntimeError('Métrica de CPU inválida')
+                if cpu_max>args.cpu_recuperacao_max_m:
+                    raise RuntimeError('CPU ainda acima do limite de recuperação')
+                assinatura=tuple(pods)
+                if assinatura!=assinatura_anterior:
+                    estavel_desde=None;assinatura_anterior=assinatura
+                saudavel=True
+            except (RuntimeError,OSError,ValueError,http.client.HTTPException,subprocess.TimeoutExpired) as e:
+                erro=str(e);estavel_desde=None
+            agora_mono=time.perf_counter()
+            if saudavel and estavel_desde is None: estavel_desde=agora_mono
+            estavel_s=agora_mono-estavel_desde if estavel_desde is not None else 0
+            registrar({'hora_utc':agora(),'repeticao_seguinte':repeticao,'saudavel':int(saudavel),
+                       'estavel_s':estavel_s,'cpu_max_m':cpu_max,'erro':erro})
+            if saudavel and estavel_s>=args.estabilidade:
+                return {'repeticao_seguinte':repeticao,'espera_s':agora_mono-inicio,'estavel_s':estavel_s,
+                        'cpu_max_m':cpu_max,'pods':list(assinatura_anterior)}
+            interromper.wait(min(1,max(.02,args.estabilidade/4)))
+    finally:
+        cliente.fechar()
+    raise RuntimeError('O ambiente não estabilizou no prazo; repetição seguinte não foi iniciada.')
+
+
 def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, intervalo=5,
              consulta_recursos=consultar_recursos, consulta_ambiente=consultar_ambiente):
     interromper = interromper if interromper is not None else threading.Event()
+    if args.perfil=='base' and args.repeticoes>1:
+        from repeticoes import executar_repeticoes
+        return executar_repeticoes(args, interromper,
+            lambda child: executar(child,interromper,consulta_k8s,intervalo,consulta_recursos,consulta_ambiente),
+            lambda numero,registrar: aguardar_recuperacao(args,interromper,consulta_k8s,consulta_recursos,numero,registrar))
     apis = list(APIS) if args.api == "todas" else [args.api]
     etapas = etapas_perfil(args.perfil, args.duracao, args.concorrencia,
-                          args.degraus, args.repeticoes, args.aquecimento)
+                          args.degraus, args.repeticoes, args.aquecimento,
+                          args.rampa_inicio,args.rampa_fim,args.rampa_segundos,args.patamar,args.recuperacao)
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
     pasta = Path(args.saida) if args.saida else Path("evidencias/desempenho") / run_id
     pasta.mkdir(parents=True, exist_ok=False)
@@ -417,7 +533,9 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
                 metadata["sensores"] = sensores
                 salvar_json(caminho_metadata, metadata)
 
-            sensores = preparar_sensores(cliente, apis, run_id, interromper, registrar, args.estacoes)
+            sensores = (reutilizar_sensores(cliente,apis,args.reutilizar_sensores) if args.reutilizar_sensores else
+                        preparar_sensores(cliente, apis, run_id, interromper, registrar, args.estacoes))
+            registrar(sensores)
 
             # Verifica a rota GET antes do cronômetro. Não mede cadastros nem readiness.
             if args.metodo == "GET":
@@ -447,10 +565,12 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
                             continue
                         sensor = sensores[api][contador % len(sensores[api])]
                         contador += 1
-                        linha = medir_leitura(conexao, api, sensor, etapa["nome"], origem[0],
-                                              args.metodo, args.rota, rng)
                         inicio = inicio_etapa(etapas, etapa)
                         limite = inicio + etapa["duracao_s"]
+                        linha = medir_leitura(conexao, api, sensor, etapa["nome"], origem[0],
+                                              args.metodo, args.rota, rng, origem[0] + limite)
+                        if linha is None:
+                            continue
                         aquecimento = float(linha["inicio_s"]) < inicio + etapa.get("aquecimento_s", 0)
                         linha.update(trabalhador=indice, concorrencia=etapa["concorrencia_por_api"],
                                      repeticao=etapa.get("repeticao", 1), aquecimento=int(aquecimento),
@@ -533,6 +653,9 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
                 metadata["inicio_carga_utc"] = agora()
                 salvar_json(caminho_metadata, metadata)
                 origem[0] = time.perf_counter()
+                metadata['inicio_monotonico_s']=origem[0]
+                # O orquestrador precisa sincronizar acoes enquanto a carga esta ativa.
+                salvar_json(caminho_metadata, metadata)
                 iniciar.set()
                 try:
                     while not all(f.done() for f in futuros):
@@ -545,7 +668,7 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
                 finally:
                     interrompido = interromper.is_set()
                     metadata["fim_http_s"] = time.perf_counter() - origem[0]
-                    interromper.set()
+                    if not all(f.done() for f in futuros): interromper.set()
                     terminar_coleta.set()
                     monitor.join()
                     monitor_progresso.join()
@@ -584,16 +707,25 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
 def argumentos(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api", choices=["todas"] + list(APIS), default="todas")
-    parser.add_argument("--perfil", choices=["curto", "progressivo", "base"], default="curto")
+    parser.add_argument("--perfil", choices=["curto", "progressivo", "base", "rampa"], default="curto")
+    parser.add_argument('--rampa-inicio',type=int,default=1)
+    parser.add_argument('--rampa-fim',type=int,default=8)
+    parser.add_argument('--rampa-segundos',type=int,default=120)
+    parser.add_argument('--patamar',type=int,default=120,help='Segundos na concorrencia final da rampa.')
+    parser.add_argument('--recuperacao',type=int,default=180,help='Segundos sem novos envios apos a rampa.')
     parser.add_argument("--duracao", "-d", type=float, default=None, help="Segundos por degrau; base: 25; curto: 30.")
     parser.add_argument("--concorrencia", "-c", type=int, default=None, help="Por API; somente perfil curto.")
     parser.add_argument("--degraus", default="1,2,4,8,16,32,64", help="Concorrências da base, separadas por vírgula.")
     parser.add_argument("--aquecimento", type=float, default=5, help="Segundos descartados por degrau da base.")
     parser.add_argument("--repeticoes", type=int, default=3, help="Repetições da sequência da base.")
+    parser.add_argument('--estabilidade',type=float,default=20,help='Segundos contínuos de prontidão e CPU baixa entre repetições da base.')
+    parser.add_argument('--recuperacao-timeout',type=float,default=180,help='Prazo máximo para recuperar antes da próxima repetição.')
+    parser.add_argument('--cpu-recuperacao-max-m',type=float,default=100,help='CPU máxima por container de API/gateway/banco na recuperação, em milicores.')
     parser.add_argument("--metodo", choices=["POST", "GET"], default="POST")
     parser.add_argument("--rota", help="Caminho GET pelo Ingress, incluindo /<api>; requer uma API selecionada.")
     parser.add_argument("--exigir-pod", action="store_true", help="Falha na preparação se X-Pod estiver ausente.")
     parser.add_argument("--estacoes", type=int, default=3, help="Estações de qualidade do ar entre 1 e 4.")
+    parser.add_argument('--reutilizar-sensores',help='execucao.json anterior; valida IDs/cadastros e evita novos sensores.')
     parser.add_argument("--semente", type=int, default=2026, help="Semente dos valores simulados por trabalhador.")
     parser.add_argument("--cpu-cluster", help="Modelo/CPU alocada à máquina do cluster, para o relatório.")
     parser.add_argument("--ram-cluster-gb", type=float, help="RAM alocada à máquina do cluster.")
@@ -607,7 +739,7 @@ def argumentos(argv=None):
     parser.add_argument("--saida", help="Pasta nova; nunca sobrescreve uma execução.")
     args = parser.parse_args(argv)
     args.argumentos = list(sys.argv[1:] if argv is None else argv)
-    if args.perfil == "progressivo" and (args.duracao is not None or args.concorrencia is not None):
+    if args.perfil in ('progressivo','rampa') and (args.duracao is not None or args.concorrencia is not None):
         parser.error("--duracao e --concorrencia são ajustes do perfil curto.")
     if args.perfil == "base" and args.concorrencia is not None:
         parser.error("Use --degraus para ajustar a concorrência da base.")
@@ -621,6 +753,9 @@ def argumentos(argv=None):
         parser.error("--duracao deve estar entre 0 e 3600 segundos.")
     if not 1 <= args.concorrencia <= 64:
         parser.error("--concorrencia deve estar entre 1 e 64 por API.")
+    if (not 1<=args.rampa_inicio<=args.rampa_fim<=64 or not 2<=args.rampa_segundos<=3600
+            or not 0<=args.patamar<=3600 or not 0<=args.recuperacao<=3600):
+        parser.error('Rampa exige 1 <= inicio <= fim <= 64, 2 a 3600 s de subida e 0 a 3600 s nas demais fases.')
     if not math.isfinite(args.timeout) or not 0 < args.timeout <= 60:
         parser.error("--timeout deve estar entre 0 e 60 segundos.")
     try:
@@ -634,6 +769,10 @@ def argumentos(argv=None):
         parser.error("--aquecimento deve ser finito, não negativo e menor que --duracao.")
     if not 1 <= args.repeticoes <= 10 or not 1 <= args.estacoes <= 4:
         parser.error("Use 1 a 10 repetições e 1 a 4 estações.")
+    if (not math.isfinite(args.estabilidade) or args.estabilidade<=0 or
+        not math.isfinite(args.recuperacao_timeout) or args.recuperacao_timeout<=args.estabilidade or
+        not math.isfinite(args.cpu_recuperacao_max_m) or args.cpu_recuperacao_max_m<=0):
+        parser.error('Recuperação exige estabilidade positiva, timeout maior que a estabilidade e CPU máxima positiva.')
     if args.ram_cluster_gb is not None and (not math.isfinite(args.ram_cluster_gb) or args.ram_cluster_gb <= 0):
         parser.error("--ram-cluster-gb deve ser positivo e finito.")
     if args.nos is not None and args.nos < 1:

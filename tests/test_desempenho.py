@@ -43,6 +43,7 @@ class ServidorSimulado:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            disable_nagle_algorithm = True
 
             def handle(self):
                 try:
@@ -122,6 +123,14 @@ class ServidorSimulado:
 
 
 class ContratosTest(unittest.TestCase):
+    def test_preparacao_atrasada_nao_inicia_http_apos_limite(self):
+        cliente = Mock()
+        sensor = {"id": 1, "tipo": "GPS", "campo": "posicao", "valor": "-23,-46"}
+        with patch.object(carga.time, "perf_counter", return_value=10):
+            linha = carga.medir_leitura(cliente, "transito", sensor, "etapa-1", 0, limite_envio=10)
+        self.assertIsNone(linha)
+        cliente.enviar.assert_not_called()
+
     def test_dez_tipos_e_timestamp_com_fuso(self):
         quantidade = 0
         for api, config in carga.APIS.items():
@@ -211,6 +220,9 @@ class AgregacaoTest(unittest.TestCase):
             bruto = 'api,status\nalagamento,201\nalagamento,500\n'
             (origem / 'http.csv').write_text(bruto)
             (origem / 'kubernetes.csv').write_text('api,erro\nalagamento,\n')
+            filho=origem/'repeticao-1';filho.mkdir()
+            for nome in ('execucao.json','http.csv','kubernetes.csv'):
+                (filho/nome).write_bytes((origem/nome).read_bytes())
             graficos.publicar(origem, destino, limite_compressao=1)
             self.assertFalse((destino / 'http.csv').exists())
             with gzip.open(destino / 'http.csv.gz', 'rt') as f:
@@ -218,6 +230,17 @@ class AgregacaoTest(unittest.TestCase):
             _, linhas, k8s = graficos.ler_resultados(destino)
             self.assertEqual([r['status'] for r in linhas], ['201', '500'])
             self.assertEqual(k8s[0]['api'], 'alagamento')
+            with gzip.open(destino/'repeticao-1/http.csv.gz','rt') as f:
+                self.assertEqual(f.read(),bruto)
+
+    def test_taxa_geral_exclui_recuperacao_interna(self):
+        meta={'run_id':'x','status':'concluido','observado_s':47,'config':{'apis':['alagamento']},
+              'etapas':[{'nome':'r1','duracao_s':20,'concorrencia_por_api':1},
+                        {'nome':'recuperacao','duracao_s':7,'concorrencia_por_api':0},
+                        {'nome':'r2','duracao_s':20,'concorrencia_por_api':1}]}
+        r=graficos.calcular_resumo(meta,[self.linha(10),self.linha(40)],[])
+        self.assertEqual(r['carga_observada_s'],40)
+        self.assertEqual(r['apis']['alagamento']['sucessos_por_s'],.05)
 
     def linha(self, fim, ms=10, sucesso=True):
         return {"api": "alagamento", "fim_s": fim, "duracao_ms": ms,
@@ -295,10 +318,12 @@ class KubernetesTest(unittest.TestCase):
 class IntegracaoLocalTest(unittest.TestCase):
     def executar(self, server, pasta, **kwargs):
         args = carga.argumentos(["--base-url", server.url, "--duracao", ".6",
+                                 '--estabilidade','.05','--recuperacao-timeout','2',
                                  "--saida", str(pasta), *kwargs.pop("opcoes", [])])
         with patch("builtins.print"):
-            kwargs.setdefault("consulta_recursos", lambda *_: [{"pod": "api-alagamento-teste", "container": "api",
-                              "cpu_m": 100, "memoria_mib": 40, "erro": ""}])
+            kwargs.setdefault("consulta_recursos", lambda *_: [{"pod": app+'-teste', "container": "api",
+                              "cpu_m": 100, "memoria_mib": 40, "erro": ""}
+                              for app in ('api-alagamento','api-qualidade-ar','api-transito','aps-gateway','banco')])
             kwargs.setdefault("consulta_ambiente", lambda *_: {"quantidade_nos_observada": 1})
             return carga.executar(args, intervalo=.1, **kwargs)
 
@@ -420,6 +445,40 @@ class IntegracaoLocalTest(unittest.TestCase):
 
 class Etapa4Test(unittest.TestCase):
     executar = IntegracaoLocalTest.executar
+
+    def test_contrato_da_consulta_agregada(self):
+        r={'de':'2026-11-12T12:00:00Z','ate':'2026-11-13T12:00:00Z','unidade':'µg/m³',
+           'estacoes':[{'estacao':'Centro','quantidade':2,'mediaMp25':20}]}
+        rota='/qualidade-ar/get/qualidade-ar/media-estacoes?de=2026-11-12T12:00:00Z&ate=2026-11-13T12:00:00Z'
+        self.assertTrue(carga.validar_media_estacoes(r,rota))
+        for chave,valor in [('unidade','ppm'),('ate','invalido'),('estacoes',[{'estacao':'X','quantidade':True,'mediaMp25':20}]),
+                            ('estacoes',[{'estacao':'X','quantidade':2,'mediaMp25':None}])]:
+            self.assertFalse(carga.validar_media_estacoes(dict(r,**{chave:valor}),rota))
+        self.assertFalse(carga.validar_media_estacoes(r,rota.replace('12T12','11T12')))
+
+    def test_recuperacao_exige_cpu_e_estabilidade_continua(self):
+        def base(c,n,apis):
+            return [{'api':a,'replicas_desejadas':1,'replicas_atuais':1,'replicas_prontas':1,'hpa_presente':False,'erro':''} for a in apis]
+        recursos=[{'pod':a+'-teste','cpu_m':0,'erro':''} for a in ['api-alagamento','api-qualidade-ar','api-transito','aps-gateway','banco']]
+        chamadas=[0];registros=[]
+        def coletar(*_):
+            chamadas[0]+=1
+            return [] if chamadas[0]<3 else recursos
+        with ServidorSimulado() as server:
+            a=carga.argumentos(['--base-url',server.url,'--estabilidade','.04','--recuperacao-timeout','2'])
+            r=carga.aguardar_recuperacao(a,threading.Event(),base,coletar,2,registros.append)
+        self.assertGreaterEqual(r['estavel_s'],.04)
+        self.assertFalse(registros[0]['saudavel'])
+        self.assertTrue(registros[-1]['saudavel'])
+
+    def test_recuperacao_sem_saude_nao_libera_proxima_repeticao(self):
+        with ServidorSimulado() as server:
+            a=carga.argumentos(['--base-url',server.url,'--estabilidade','.02','--recuperacao-timeout','.12'])
+            with self.assertRaisesRegex(RuntimeError,'não estabilizou'):
+                carga.aguardar_recuperacao(a,threading.Event(),Mock(side_effect=RuntimeError('indisponível')),Mock(),2,lambda _:None)
+            stop=threading.Event();stop.set()
+            with self.assertRaises(InterruptedError):
+                carga.aguardar_recuperacao(a,stop,Mock(),Mock(),2,lambda _:None)
     def test_degraus_base_tres_repeticoes_e_validacao_cli(self):
         a = carga.argumentos(["--perfil", "base"])
         etapas = carga.etapas_perfil(a.perfil, a.duracao, a.concorrencia,
@@ -517,7 +576,9 @@ class Etapa4Test(unittest.TestCase):
                                               "--aquecimento", ".1", "--degraus", "1,2"])
             self.assertEqual(codigo, 0)
             meta, http, _ = graficos.ler_resultados(pasta)
-            self.assertEqual(len(meta["etapas"]), 6)
+            self.assertEqual(len([e for e in meta['etapas'] if e['concorrencia_por_api']>0]), 6)
+            self.assertEqual(len(meta['recuperacoes']),3)
+            self.assertTrue(all(r['estavel_s']>=.05 for r in meta['recuperacoes']))
             self.assertTrue(any(r["aquecimento"] == "1" for r in http))
             r = json.loads((pasta / "resumo.json").read_text())
             self.assertEqual(len(r["degraus"]), 6)
@@ -538,7 +599,7 @@ class Etapa4Test(unittest.TestCase):
             pasta = Path(temp) / "mudou"
             codigo, _ = self.executar(server, pasta, consulta_k8s=coleta,
                                       opcoes=["--api", "alagamento", "--perfil", "base",
-                                              "--aquecimento", ".1", "--degraus", "1"])
+                                              "--aquecimento", ".1", "--degraus", "1",'--repeticoes','1'])
             self.assertEqual(codigo, 1)
             self.assertEqual(graficos.ler_resultados(pasta)[0]["status"], "base_invalidada")
 

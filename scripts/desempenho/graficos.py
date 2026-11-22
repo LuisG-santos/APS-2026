@@ -33,6 +33,7 @@ def estatisticas(registros, duracao):
         "por_status": dict(Counter(str(r["status"]) if r.get("status") not in ("", None) else "sem_resposta"
                                    for r in registros)),
         "por_pod": dict(Counter(r["pod"] for r in registros if r.get("pod"))),
+        "por_versao": dict(Counter(r['versao'] for r in registros if r.get('versao'))),
         "sem_x_pod": sum(not r.get("pod") for r in registros if r.get("status") not in ("", None)),
         **percentis(validas),
     }
@@ -129,11 +130,16 @@ def calcular_resumo(metadata, http, kubernetes, janela=10.0, recursos=None):
     observado = float(metadata.get("observado_s", 0))
     ultima_resposta = max((float(r["fim_s"]) for r in http), default=0)
     duracao = max(observado, ultima_resposta)
-    carga_planejada = sum(e["duracao_s"] for e in metadata["etapas"]
-                          if e["concorrencia_por_api"] > 0)
-    # Exclui a recuperação sem carga da taxa geral, mas inclui respostas em trânsito.
+    # Exclui pausas internas e recuperação final; inclui a drenagem da última etapa.
     fim_http = float(metadata.get("fim_http_s", duracao))
-    carga_observada = min(fim_http, carga_planejada) + max(0, ultima_resposta - carga_planejada)
+    inicio_etapa=0;fim_ativo=0;carga_observada=0
+    for e in metadata['etapas']:
+        fim_etapa=inicio_etapa+e['duracao_s']
+        if e['concorrencia_por_api']>0:
+            carga_observada+=max(0,min(fim_http,fim_etapa)-inicio_etapa)
+            fim_ativo=fim_etapa
+        inicio_etapa=fim_etapa
+    carga_observada+=max(0,ultima_resposta-fim_ativo)
     degraus = resumos_degraus(metadata, http, recursos or [])
     base = metadata["config"].get("perfil") == "base"
     resumo = {
@@ -293,7 +299,7 @@ def publicar(pasta, destino, limite_compressao=20 * 1024**2):
     destino.mkdir(parents=True, exist_ok=False)
     nomes = {"execucao.json", "resumo.json", "http.csv", "http.csv.gz", "kubernetes.csv", "recursos.csv",
              "serie-segundos.csv", "degraus.csv", "janelas.csv", "relatorio.pdf", "analise.md",
-             "gerador.csv", "cgroups.csv"}
+             "gerador.csv", "cgroups.csv", "recuperacao.csv"}
     apis = json.loads((pasta / "execucao.json").read_text(encoding="utf-8"))["config"]["apis"]
     nomes.update(api + sufixo for api in apis for sufixo in (".png", "-por-carga.png"))
     for nome in sorted(nomes):
@@ -304,6 +310,10 @@ def publicar(pasta, destino, limite_compressao=20 * 1024**2):
                     shutil.copyfileobj(origem, saida)
             else:
                 shutil.copy2(pasta / nome, destino / nome)
+    for numero in range(1,11):
+        subpasta=pasta/('repeticao-'+str(numero))
+        if subpasta.is_dir() and not subpasta.is_symlink():
+            publicar(subpasta,destino/subpasta.name,limite_compressao)
 
 
 def figura_por_carga(plt, api, resumo):
@@ -454,8 +464,10 @@ def gerar(pasta, janela=10.0):
                         eixo.axvspan(inicio, min(inicio + etapa["aquecimento_s"], duracao),
                                      color="#cccccc", alpha=.35)
                 inicio = fim
-            fim_envios = sum(e["duracao_s"] for e in metadata["etapas"]
-                             if e["concorrencia_por_api"] > 0)
+            fim_envios=0;decorrido=0
+            for e in metadata['etapas']:
+                decorrido+=e['duracao_s']
+                if e['concorrencia_por_api']>0: fim_envios=decorrido
             if 0 < fim_envios < duracao:
                 for eixo in eixos:
                     eixo.axvline(fim_envios, color="#555555", linestyle="--", linewidth=.8)

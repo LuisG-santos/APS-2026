@@ -44,6 +44,7 @@ export function createApp(prisma: PrismaClient, cache: Cache = semCache): Expres
   app.get('/get/alertas', alertasController.listar)
   app.get('/get/sensores', sensoresController.listar)
   app.post('/send/sensor', sensoresController.cadastrar)
+  app.get('/get/qualidade-ar/media-estacoes', leiturasController.mediasPorEstacao)
   app.get('/get/qualidade-ar', leiturasController.listar)
   app.post('/send/qualidade-ar', leiturasController.registrar)
 

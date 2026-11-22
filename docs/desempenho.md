@@ -79,7 +79,7 @@ python scripts/desempenho/carga.py --api alagamento --metodo GET -c 8 -d 20
 
 No modo GET, a rota padrão é /<api>/get/sensores, com resposta 200 e lista de sensores válidos. Ela usa o cadastro e o cache, sem crescer a cada leitura de ingestão. Cadastros e verificações continuam fora do cronômetro. Para medir outra consulta JSON existente, selecione uma API e use, por exemplo, --metodo GET --rota /alagamento/get/alertas. A rota personalizada passa por uma verificação inicial e exige JSON objeto/lista e HTTP 200; seu contrato específico deve ser verificado separadamente. Não inclua consultas que retornem todo o histórico crescente na comparação de capacidade.
 
-As APIs atuais não possuem consulta agregada de leituras. O GET de sensores permite medir uma consulta real com cache, mas não substitui a rota agregada mencionada no Anexo A. O gerador aceita essa rota por --rota quando ela existir; criar agregações nas APIs não faz parte desta alteração.
+Qualidade do ar possui `GET /get/qualidade-ar/media-estacoes`: média de PM2.5 e quantidade por estação, no banco e sem cache. Para medir a consulta do anexo, use --api qualidade-ar --metodo GET e --rota com `/qualidade-ar/get/qualidade-ar/media-estacoes?de=...&ate=...`. Defina os dois limites ISO com fuso uma única vez e mantenha o mesmo período nas três rodadas. O contrato da resposta agregada, inclusive datas retornadas, é validado pelo coletor. Não envie leituras durante essa medição; cadastros sem leituras não alteram o agregado.
 
 Para observar uma carga crescente, execute separadamente:
 
@@ -110,6 +110,8 @@ Cada execução cria uma pasta exclusiva com:
 | recursos.csv | CPU em milicores e memória em MiB por pod/container, incluindo banco, gateway, fila/cache e worker; lacunas explícitas. |
 | serie-segundos.csv | Uma linha por segundo e por API, horário UTC, trabalhadores, volume, erros, percentis e pods distintos. Criado ao finalizar, inclusive em Ctrl+C. |
 | degraus.csv | Resultado por API, degrau e repetição; aquecimento e respostas que cruzam degraus excluídos. |
+| recuperacao.csv | Prontidão, CPU e duração de estabilidade observadas antes de cada repetição da base. |
+| repeticao-1/ a repeticao-3/ | Resultados originais de cada rodada; o CSV consolidado ajusta somente nomes da etapa, número da repetição e origem temporal relativa. |
 | analise.md | Tabela medida e campos para concluir saturação, gargalo e variação. Anotações do grupo são preservadas ao regenerar. |
 | resumo.json | Totais, percentis gerais, erros e resultados por janela. |
 | janelas.csv | Agregação temporal, criada ao gerar os gráficos. |
@@ -177,7 +179,11 @@ python scripts/desempenho/carga.py --api qualidade-ar --perfil base
 python scripts/desempenho/carga.py --api transito --perfil base
 ~~~
 
-Cada comando executa 1, 2, 4, 8, 16, 32 e 64 trabalhadores; 25 segundos por degrau, com os primeiros 5 segundos descartados, repetindo a sequência três vezes. São 8min45s de carga por comando, mais preparação e encerramento. As outras duas APIs também precisam permanecer com uma réplica e sem HPA. Se essa condição mudar durante a coleta, o script interrompe e marca base_invalidada. Nenhum HPA é removido automaticamente.
+Cada comando executa 1, 2, 4, 8, 16, 32 e 64 trabalhadores; 25 segundos por degrau, com os primeiros 5 segundos descartados, repetindo a sequência três vezes. São 8min45s de carga por comando, mais preparação, recuperação e encerramento. As outras duas APIs também precisam permanecer com uma réplica e sem HPA. Se essa condição mudar durante a coleta, o script interrompe e marca base_invalidada. Nenhum HPA é removido automaticamente.
+
+Antes de cada repetição, o coletor espera todas as tentativas da rodada anterior encerrarem e confirma as três readiness pelo Ingress, X-Pod constante e CPU de até 100m nas APIs, gateway e banco por 20 segundos contínuos. Falha de consulta ou CPU indisponível reinicia a contagem de estabilidade. --estabilidade, --recuperacao-timeout e --cpu-recuperacao-max-m ajustam esses critérios; após 180 segundos sem estabilizar, a próxima rodada não é iniciada e os resultados parciais ficam preservados. A espera não integra vazão/percentis e aparece como intervalo de recuperação nos gráficos.
+
+Se a saturação já foi identificada em níveis menores, --degraus 1,2,4,8 pode encerrar a sequência nesse ponto, como permitido pelo anexo. Registre o motivo da parada; níveis não medidos não devem aparecer como zero na ficha.
 
 Para ajustar o experimento:
 
@@ -198,7 +204,7 @@ Ao terminar, gere e preserve as evidências:
 python scripts/desempenho/graficos.py evidencias/desempenho/ID_DA_EXECUCAO --publicar evidencias/base/ID_DA_EXECUCAO
 ~~~
 
-Isso gera os gráficos e copia CSVs brutos, resumo, configuração/comando, PNGs, PDF e analise.md para uma pasta nova. HTTP CSV com 20 MiB ou mais é publicado como http.csv.gz, preservando todas as linhas; o gerador de gráficos também lê esse formato diretamente. O CSV original permanece na execução local. evidencias/desempenho é ignorada pelo Git; **evidencias/base não é ignorada** e serve para entregar os resultados escolhidos. Revise o volume dos CSVs antes de adicioná-los. Não publique dados simulados como evidência do cluster. A publicação recusa uma pasta existente e copia apenas os artefatos conhecidos, sem arquivos de ambiente. Regenerar não altera CSVs brutos nem apaga conclusões já escritas em analise.md.
+Isso gera os gráficos e copia CSVs brutos, resumo, configuração/comando, PNGs, PDF e analise.md para uma pasta nova. HTTP CSV com 20 MiB ou mais é publicado como http.csv.gz, preservando todas as linhas; o gerador de gráficos também lê esse formato diretamente. O CSV original permanece na execução local. `evidencias/desempenho` e as campanhas locais de `evidencias/base` são ignoradas pelo Git; a campanha revisada `etapa4-estavel-20261113T174139Z` possui uma exceção explícita para entrega. Para publicar outra, revise os arquivos e acrescente uma exceção específica. Não publique dados simulados como evidência do cluster. A publicação recusa uma pasta existente e copia apenas os artefatos conhecidos, sem arquivos de ambiente. Regenerar não altera CSVs brutos nem apaga conclusões já escritas em analise.md.
 
 O gráfico *-por-carga.png mostra P50/P95/P99 e OK/s por trabalhadores, com cada repetição separada. O JSON lista candidatos a degradação quando há erros ou quando, em relação ao degrau anterior, a vazão cresce no máximo 10% e o P95 sobe ao menos 50%, com pelo menos 100 amostras nos dois degraus. Esses critérios são heurísticos e declarados, não exigências numéricas do professor. O sombreado marca apenas um possível problema: não atribui sua causa e não comprova capacidade máxima.
 
@@ -259,4 +265,15 @@ As respostas em trânsito terminaram logo após 30 segundos. Por isso há uma ú
 
 ## Campanha real da Etapa 4 em 13 de novembro de 2026
 
-As APIs foram atualizadas para etapa4-v1. Foi validada a distribuição entre dois pods, seguida da linha de base POST nas três APIs e GET de sensores de alagamento: sete níveis, três repetições e descarte de cinco segundos. Os HPAs e as duas réplicas por API foram restaurados ao final. A sobrecarga produziu falhas reais no gateway; a recuperação afetou o começo de uma rodada. Esses efeitos e as limitações da comparação estão registrados, junto dos dados brutos e da evidência de CPU, no [relatório da campanha](../evidencias/base/etapa4-20261113T134526Z/README.md).
+As APIs foram atualizadas para `etapa4-v2`. A [campanha revisada](../evidencias/base/etapa4-estavel-20261113T174139Z/README.md) contém distribuição entre dois pods, POST nas três APIs e GET agregado de PM2.5 por estação. Cada fase da base teve três repetições, com estabilidade verificada antes de cada uma, degraus 1/2/4/8 de 25 segundos e descarte dos cinco primeiros. A sequência encerrou em oito porque a degradação já estava demonstrada. CPU/throttling apontam o gateway como gargalo dominante dos POSTs e o PostgreSQL no GET agregado; os dados brutos preservam inclusive uma falha 502 no aquecimento. Os três HPAs e duas réplicas por API foram restaurados.
+
+O [guia da ficha](project/ficha-etapa4-preenchimento.md) indica as evidências de cada requisito, os números da demonstração e as limitações da referência. O estresse anterior até 64 continua como histórico local em `evidencias/base/etapa4-20261113T134526Z`; ele usava GET de sensores e teve recuperação insuficiente entre rodadas, portanto não substitui a nova consulta agregada.
+
+
+## Rampa e experimentos da Etapa 5
+
+O perfil `rampa` aumenta a concorrência de `--rampa-inicio` até `--rampa-fim` ao longo de `--rampa-segundos`, mantém `--patamar` e observa `--recuperacao` sem novos envios. É diferente do perfil progressivo de degraus. Os trabalhadores continuam em laço fechado: enviam e aguardam a resposta antes da próxima requisição.
+
+`--reutilizar-sensores CAMINHO/execucao.json` valida os IDs e nomes de um cadastro anterior contra a API, evitando novos equipamentos entre comparações. Essa opção é usada nos testes com/sem cache para manter o mesmo conjunto de dados.
+
+Os [experimentos da Etapa 5](experimentos-etapa5.md) usam um cluster kind separado de três nós na porta 30081, com escala manual, HPA, exclusão/drenagem, rolling update/undo e cache. O orquestrador registra as ações durante a carga, preserva os arquivos brutos e restaura a configuração ao terminar.

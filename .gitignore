@@ -19,5 +19,9 @@ Thumbs.db
 /transito.csv
 /.venv-desempenho/
 /evidencias/desempenho/
+# Publicar somente a campanha revisada; demais resultados continuam locais.
 /evidencias/base
+!/evidencias/base/etapa4-estavel-20261113T174139Z/
 .venv/
+/.local/
+/evidencias 

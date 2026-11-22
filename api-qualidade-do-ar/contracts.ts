@@ -49,6 +49,29 @@ export type QualidadeArResponse = Omit<ReadingJson<QualidadeArComSensor>, 'senso
   sensor: SensorQualidadeArResponse
 }
 
+export interface MediaEstacao {
+  estacao: string
+  quantidade: number
+  mediaMp25: number
+}
+
+export interface MediaEstacoesQuery {
+  de?: string
+  ate?: string
+}
+
+export interface MediaEstacoesResponse {
+  de: string
+  ate: string
+  unidade: 'µg/m³'
+  estacoes: MediaEstacao[]
+}
+
+export function isMediaEstacoesQuery(value: unknown): value is MediaEstacoesQuery {
+  return isRecord(value) && Object.keys(value).every(chave =>
+    (chave === 'de' || chave === 'ate') && typeof value[chave] === 'string')
+}
+
 function isTipoSensor(value: unknown): value is TipoSensorQualidadeAr {
   return value === TipoSensorQualidadeAr.MP25 || value === TipoSensorQualidadeAr.CO || value === TipoSensorQualidadeAr.NO2 || value === TipoSensorQualidadeAr.TEMPERATURA
 }
