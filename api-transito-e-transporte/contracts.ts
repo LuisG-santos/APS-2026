@@ -1,4 +1,4 @@
-import { TipoSensorTransito, type Prisma, type SensorTransito } from '@prisma/client'
+import { TipoSensorTransito, type Prisma, type SensorTransito } from '../generated/prisma/transito/index.js'
 import type { CreatedJson, ReadingJson } from '../shared/serialization.js'
 import { isFiniteNumber, isNonEmptyString, isRecord, isSensorId } from '../shared/validation.js'
 

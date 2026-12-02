@@ -16,6 +16,8 @@ RUN npm ci
 
 COPY --chown=node:node prisma ./prisma
 COPY --chown=node:node tsconfig.json ./
+COPY --chown=node:node scripts/prisma.mjs scripts/copiar-clients.mjs ./scripts/
+COPY --chown=node:node scripts/banco ./scripts/banco
 COPY --chown=node:node shared ./shared
 COPY --chown=node:node api-alagamento-inundacao ./api-alagamento-inundacao
 COPY --chown=node:node api-qualidade-do-ar ./api-qualidade-do-ar

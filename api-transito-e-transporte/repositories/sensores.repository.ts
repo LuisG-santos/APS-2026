@@ -1,5 +1,5 @@
 import { consultarSensoresComCache, semCache, type Cache } from '../../shared/cache.js'
-import { Prisma, type PrismaClient } from '@prisma/client'
+import { Prisma, type PrismaClient } from '../../generated/prisma/transito/index.js'
 import type { SensorBody } from '../contracts.js'
 import { ErroTransito } from '../errors.js'
 

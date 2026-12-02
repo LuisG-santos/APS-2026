@@ -1,4 +1,4 @@
-import type { TipoSensorTransito } from '@prisma/client'
+import type { TipoSensorTransito } from '../../generated/prisma/transito/index.js'
 import { isFiniteNumber, isNonEmptyString, parseSensorTimestamp } from '../../shared/validation.js'
 import type { TransitoBody, MedidaTransito } from '../contracts.js'
 import { ErroTransito } from '../errors.js'
