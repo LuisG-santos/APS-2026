@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Monitoramento urbano — APS 2026</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="cabecalho">
+    <div class="largura marca"><span class="simbolo" aria-hidden="true">MU</span><div><strong>Monitoramento urbano</strong><span>APS 2026 · Sistemas distribuídos</span></div></div>
+  </header>
+  <main class="largura">
+    <section class="introducao">
+      <p class="sobretitulo">CONSULTA DE DADOS</p>
+      <h1>Informações da cidade, em um só lugar.</h1>
+      <p>Escolha um domínio para acompanhar sensores, leituras e alertas registrados.</p>
+    </section>
+    <section class="consulta" aria-label="Selecionar consulta">
+      <div class="campo"><label for="dominio">Domínio</label><select id="dominio"><option value="alagamento">Alagamento e inundação</option><option value="qualidade-ar">Qualidade do ar</option><option value="transito">Trânsito e transporte</option></select></div>
+      <div class="campo"><label for="recurso">Consultar</label><select id="recurso"><option value="sensores">Sensores</option><option value="leituras">Leituras</option><option value="alertas">Alertas</option></select></div>
+      <button id="atualizar" type="button">Atualizar dados</button>
+    </section>
+    <section class="resultados" aria-labelledby="titulo-resultados" aria-busy="false">
+      <div class="titulo-linha"><h2 id="titulo-resultados">Sensores cadastrados</h2><p id="quantidade"></p></div>
+      <p id="descricao" class="muted"></p>
+      <p id="estado" class="estado" role="status" aria-live="polite">Preparando consulta…</p>
+      <div id="tabela-container" class="tabela-container" role="region" aria-label="Resultados da consulta" tabindex="0" hidden><p class="ajuda-tabela">Deslize a tabela para ver todas as colunas.</p><table><caption id="legenda" class="sr-only">Resultados</caption><thead id="colunas"></thead><tbody id="linhas"></tbody></table></div>
+      <p id="limite" class="muted" hidden></p>
+      <div id="metadados" class="metadados" hidden><span id="horario"></span><span id="instancia"></span></div>
+    </section>
+    <p class="nota">Os alertas usam limites ilustrativos para demonstração acadêmica. O processamento é assíncrono e pode ocorrer após o registro da leitura.</p>
+  </main>
+  <footer class="largura">Projeto de Sistemas Distribuídos · Consulta às APIs pelo gateway</footer>
+</body>
+</html>
