@@ -1,8 +1,10 @@
 # APS 2026 — Monitoramento Urbano
 
+> **APP-03 (02/12/2026):** dados separados em quatro schemas/usuários; publicação local nas APIs e consulta HTTP de alertas. Antes de subir esta versão sobre banco existente, siga [isolamento e migração](docs/isolamento-dados.md). O cluster e os dados atuais não são migrados automaticamente. Campanhas de novembro são históricas.
+
 Projeto acadêmico de Sistemas Distribuídos para receber medições de sensores urbanos, armazenar leituras e gerar alertas assíncronos. O foco da etapa atual é executar a aplicação em **Kubernetes**, demonstrando comunicação, balanceamento, recuperação, persistência e escalonamento.
 
-São **três APIs independentes**, com **dez tipos de sensor**, conectadas ao mesmo **PostgreSQL** pelo **Prisma ORM**. Redis fornece cache compartilhado; RabbitMQ e um worker separado processam alertas.
+São **três APIs independentes**, com **dez tipos de sensor**, conectadas ao mesmo **PostgreSQL**, com schemas/usuários isolados, pelo **Prisma ORM**. Redis fornece cache compartilhado; RabbitMQ e um worker separado processam alertas.
 
 ## Documentação para o grupo
 
@@ -12,6 +14,7 @@ São **três APIs independentes**, com **dez tipos de sensor**, conectadas ao me
 | [Docker](docs/project/docker.md) | Dockerfiles, estágios de build, imagens e Compose. |
 | [Kubernetes](docs/project/kubernetes.md) | Componentes, configurações, implantação e roteiro de apresentação. |
 | [Desempenho](docs/desempenho.md) | Carga POST/GET, linha de base por degraus, P50/P95/P99, distribuição por pod, recursos e gráficos. |
+| [OpenAPI e eventos](docs/openapi/README.md) | Contratos das três APIs e HTTP interno do worker, exemplos, Swagger local e importação no Postman. |
 
 Roteiros técnicos: [Kubernetes](docs/kubernetes.md), [sensores](docs/sensores.md), [cache](docs/cache.md) e [fila e alertas](docs/alertas.md).
 
@@ -35,14 +38,15 @@ Roteiros técnicos: [Kubernetes](docs/kubernetes.md), [sensores](docs/sensores.m
 flowchart LR
     Cliente[Postman ou sensores simulados] --> Gateway[Ingress / Traefik]
     Gateway --> APIs[Três APIs Express]
-    APIs -->|Sensores, leituras e tarefas| Banco[PostgreSQL / Prisma]
+    APIs -->|Sensores, leituras e tarefas locais| Banco[PostgreSQL / schemas próprios]
     APIs -->|Cache de sensores| Redis
-    Worker -->|Consulta tarefas e salva alertas| Banco
-    Worker -->|Publicação confirmada| RabbitMQ
+    APIs -->|Publicação confirmada| RabbitMQ
     RabbitMQ -->|Consumo com ACK| Worker
+    Worker -->|Salva e consulta alertas| Banco
+    APIs -->|GET interno de alertas por HTTP| Worker
 ```
 
-As APIs usam **Node.js 22, Express 5 e TypeScript**, com **Prisma 6 e PostgreSQL 16**. Cada API roda em seu próprio processo e possui suas tabelas de sensores e leituras. Elas compartilham o banco e os módulos de infraestrutura em `shared/`.
+As APIs usam **Node.js 22, Express 5 e TypeScript**, com **Prisma 6 e PostgreSQL 16**. Cada API roda em seu próprio processo e possui suas tabelas de sensores e leituras. Elas compartilham a instância PostgreSQL, mas cada serviço usa seu próprio schema, usuário e client Prisma. Módulos de infraestrutura ficam em `shared/`.
 
 ### Organização do código
 
@@ -66,8 +70,12 @@ shared/
   serialization.ts         # Datas dos modelos para JSON
   validation.ts            # Validações compartilhadas
 prisma/
-  schema.prisma
-  migrations/
+  schema.prisma            # Legado administrativo
+  migrations/              # Histórico preservado
+  alagamento/              # Modelos/client/migrations próprios
+  qualidade-ar/
+  transito/
+  alertas/
 k8s/                       # Manifests da aplicação completa
 scripts/k8s/               # Build, geração de Secrets e verificação
 tests/                     # Contratos, camadas e integrações
@@ -109,6 +117,17 @@ GETs não precisam de body. As consultas de histórico retornam listas. Qualidad
 Pelo Ingress: `http://localhost:30080/qualidade-ar/get/qualidade-ar/media-estacoes`. Sem datas, consulta as últimas 24 horas; aceita ISO com fuso, início inclusivo e fim exclusivo. Retorna `de`, `ate`, unidade `µg/m³` e lista `estacoes` (vazia quando não há PM2.5 no período). Essa agregação é feita no PostgreSQL, sem cache; o Redis continua atendendo o cadastro de sensores.
 
 Veja [contrato e exemplo da consulta agregada](docs/consulta-agregada.md).
+
+### Contratos OpenAPI e visualizador
+
+Os arquivos autocontidos em [docs/openapi](docs/openapi/README.md) descrevem as 25 operações HTTP das três APIs e do worker, com medidas por tipo, unidades, campos `null`, exemplos, erros e headers `X-Pod`/`X-Versao`. O evento RabbitMQ v1 tem JSON Schema separado. Não há alteração de rotas para servir a documentação nas APIs.
+
+```sh
+npm run docs:validate
+npm run docs:serve
+```
+
+Abra **http://127.0.0.1:3080** e selecione o serviço. O visualizador funciona localmente, sem APIs/banco ativos e sem CDN; envios são feitos pelo Postman/curl. Para importar no Postman, escolha um `*.openapi.json`, configure a base pelo Ingress ou API direta e substitua os IDs ilustrativos pelos retornados no cadastro. O HTTP do worker permanece interno. Veja [instruções, contratos e testes](docs/openapi/README.md).
 
 ### Sensores, medidas e unidades
 
@@ -183,13 +202,13 @@ No Kubernetes, Redis possui uma réplica, sem persistência, com limite de dados
 São limites ilustrativos de demonstração. Igualdade não gera alerta; os demais tipos apenas armazenam leituras. O worker valida limites finitos e não negativos, com ocupação entre 0 e 1.
 
 1. A API salva leitura e `TarefaAlerta` na mesma transação para esses três tipos e responde 201.
-2. O worker consulta os trabalhos pendentes, publica no RabbitMQ e os remove do banco após confirmação do envio.
-3. O mesmo worker consome as mensagens, aplica a regra e salva eventuais alertas.
+2. O publicador da própria API reserva tarefas locais e publica no RabbitMQ; remove somente após confirmação e com token ainda válido.
+3. O worker consome as mensagens, aplica a regra e salva alertas somente no schema dele. As APIs consultam seus alertas por HTTP interno.
 4. Confirma o processamento com ACK. Em falha, há nova tentativa; a unicidade de `(dominio, leituraId)` impede alertas duplicados.
 
 A fila principal é `aps.alertas.v1`; mensagens inválidas vão para `aps.alertas.invalidos.v1`. Usamos filas duráveis, mensagens persistentes, confirmação do publicador e consumo com `prefetch=1`.
 
-Mantenha **uma réplica do worker** nesta versão. Ele publica lotes de até 100 trabalhos e aguarda um segundo quando não há tarefas ou após falhas. Se worker ou RabbitMQ pararem, as APIs continuam salvando leituras e trabalhos no banco. Não há geração retroativa para leituras anteriores à implantação dos alertas.
+Mantenha **uma réplica do worker** nesta versão. Cada réplica de API publica tarefas de seu domínio com reserva temporária; o worker apenas consome. Há espera de um segundo sem trabalho ou após falhas. Se worker ou RabbitMQ pararem, as APIs continuam salvando leituras e trabalhos no banco. Não há geração retroativa para leituras anteriores à implantação dos alertas.
 
 `GET /get/alertas` retorna `id`, `dominio`, `leituraId`, `sensorId`, `valor`, `limite`, `timestamp` e `createdAt`. O resultado é ordenado por timestamp e ID decrescentes, com `[]` quando não há alertas. Detalhes em [fila e alertas](docs/alertas.md).
 
@@ -216,14 +235,18 @@ node scripts/k8s/gerar-secret-fila.mjs
 
 O primeiro script gera `k8s/02-secret.local.yaml` para PostgreSQL; o segundo gera `k8s/02-fila-secret.local.yaml` com senha aleatória para RabbitMQ. Os arquivos reais de ambiente e Secrets locais são ignorados pelo Git. Preserve credenciais de volumes já inicializados: mudar somente o Secret não altera a senha existente no banco ou broker.
 
+Na revisão APP-03, também são necessários cinco Secrets novos: quatro conexões de runtime e uma de migrations. Com as senhas correspondentes fornecidas pela sessão, execute `node scripts/k8s/gerar-secret-isolamento.mjs`. Esse gerador não lê arquivos de ambiente e não cria usuários no banco. Siga o [procedimento de provisionamento e migração](docs/isolamento-dados.md) antes de iniciar os Deployments novos. Em banco legado, a cópia precisa terminar antes de liberar worker, APIs e HPA.
+
 No macOS/Linux com PowerShell instalado, use `pwsh` no lugar de `powershell`. O [guia Docker](docs/project/docker.md) também mostra o build direto pela CLI.
 
 ### Build e implantação
 
+Os comandos abaixo pressupõem roles/schemas provisionados e o procedimento de corte concluído. `kubectl apply -f k8s/` sozinho não transfere dados do legado. Durante o corte, aplique os recursos em etapas, mantendo aplicações e HPA parados até terminar a cópia e a conferência.
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/k8s/build-imagens.ps1
 kubectl apply -f k8s/
-kubectl wait -n aps --for=condition=complete job/aps-migrate-etapa3-v5 --timeout=600s
+kubectl wait -n aps --for=condition=complete job/aps-migrate-app03-v1 --timeout=600s
 kubectl rollout status deployment/api-alagamento -n aps --timeout=300s
 kubectl rollout status deployment/api-qualidade-ar -n aps --timeout=300s
 kubectl rollout status deployment/api-transito -n aps --timeout=300s
@@ -236,11 +259,11 @@ O script constrói cinco imagens do projeto. Elas precisam estar disponíveis ao
 
 | Componente | Imagem | Organização |
 |---|---|---|
-| Alagamento | `aps-alagamento:etapa4-v2` | Deployment + Service; 2–10 réplicas |
-| Qualidade do ar | `aps-qualidade-ar:etapa4-v2` | Deployment + Service; 2–10 réplicas |
-| Trânsito | `aps-transito:etapa4-v2` | Deployment + Service; 2–10 réplicas |
-| Migrations | `aps-migrate:etapa3-v5` | Job e initContainers de verificação |
-| Worker | `aps-worker:etapa3-v5.1` | Deployment + Service de health; uma réplica |
+| Alagamento | `aps-alagamento:app03-v1` | Deployment + Service; 2–10 réplicas |
+| Qualidade do ar | `aps-qualidade-ar:app03-v1` | Deployment + Service; 2–10 réplicas |
+| Trânsito | `aps-transito:app03-v1` | Deployment + Service; 2–10 réplicas |
+| Migrations | `aps-migrate:app03-v1` | Job e initContainers de verificação |
+| Worker | `aps-worker:app03-v1` | Deployment + Service interno de health e consulta; uma réplica |
 | PostgreSQL | `postgres:16.14-bookworm` | StatefulSet + Service + PVC de 1 GiB |
 | Redis | `redis:8.2.3-alpine` | Deployment + Service; uma réplica |
 | RabbitMQ | `rabbitmq:4.3.0-alpine` | StatefulSet + Service + PVC de 1 GiB |
@@ -251,7 +274,7 @@ O script constrói cinco imagens do projeto. Elas precisam estar disponíveis ao
 
 - **Ingress:** entrada única por caminho, com Traefik removendo o prefixo externo e distribuindo tráfego entre endpoints prontos.
 - **Services:** nomes internos estáveis, como `banco`, `cache` e `fila`.
-- **ConfigMap:** portas, Redis e limites de alerta. Secrets fornecem credenciais; somente broker e worker recebem o Secret da fila.
+- **ConfigMap:** portas, Redis e limites de alerta. Secrets fornecem credenciais; as APIs publicadoras e o worker recebem a conexão AMQP. Cada serviço usa seu próprio Secret SQL; migrations usam credencial separada.
 - **Migrations:** o Job aplica mudanças; initContainers das APIs e do worker aguardam sua conclusão antes de iniciar os processos.
 - **Probes:** startup acompanha a inicialização; liveness verifica o processo; readiness das APIs consulta o banco a cada chamada. No worker, readiness verifica banco e RabbitMQ.
 - **Recursos:** requests e limits de CPU/memória em todos os containers, incluindo initContainers e Job.
@@ -282,9 +305,9 @@ Os logs JSON de Traefik mostram o backend em `ServiceAddr`, permitindo associar 
 
 ## Executar com Docker Compose
 
-O Compose sobe **PostgreSQL, migrations, três APIs e clientes curl de verificação**. Redis, RabbitMQ e worker estão na configuração Kubernetes; não são iniciados pelo Compose atual. Nesse modo, os GETs funcionam sem cache e tarefas de alerta aguardam um worker configurado.
+O Compose sobe **PostgreSQL, migrations, três APIs e clientes curl de verificação**. Redis, RabbitMQ e worker estão na configuração Kubernetes; não são iniciados pelo Compose atual. As contas/schemas precisam ser provisionados antes das migrations. Configure os endereços externos de RabbitMQ/worker para essa pilha parcial; GET de alertas depende do worker. Completar a pilha é a APP-06.
 
-Na primeira configuração, copie `.env.example` para `.env` e ajuste a senha. No PowerShell, use `Copy-Item .env.example .env`; no macOS/Linux, `cp .env.example .env`. Reutilize configurações existentes.
+Antes da primeira configuração, siga [o provisionamento e o corte de dados](docs/isolamento-dados.md). Depois, copie `.env.example` para `.env` e configure as contas distintas. No PowerShell, use `Copy-Item .env.example .env`; no macOS/Linux, `cp .env.example .env`. Reutilize configurações existentes.
 
 ```sh
 docker compose up --build -d
@@ -296,13 +319,13 @@ O banco precisa estar saudável para executar migrations; as APIs aguardam sua c
 
 A conexão interna usa `db:5432`. No computador, o padrão é PostgreSQL em `localhost:5433` e APIs em 3001, 3002 e 3003. Essas portas podem ser alteradas pelas variáveis do `.env.example`.
 
-Os Dockerfiles usam Node.js 22, build em múltiplos estágios, `npm ci`, geração do Prisma Client, compilação para `dist/`, remoção de dependências de desenvolvimento e usuário `node` no runtime. O contexto de build é a raiz do projeto. As tags do Compose são `1.1.0`, separadas das tags de implantação Kubernetes.
+Os Dockerfiles usam Node.js 22, build em múltiplos estágios, `npm ci`, geração do Prisma Client, compilação para `dist/`, remoção de dependências de desenvolvimento e usuário `node` no runtime. O contexto de build é a raiz do projeto. As tags próprias desta revisão são `app03-v1`; o build gera os quatro clients isolados e mantém o client legado somente para administração/testes históricos.
 
 `docker compose down` preserva o volume `aps-db-data`; removê-lo também apaga os dados desse ambiente. Consulte o [guia Docker](docs/project/docker.md).
 
 ## Desenvolvimento local e simuladores
 
-Para rodar as APIs fora dos containers, configure `DATABASE_URL` no ambiente local. Com o PostgreSQL do Compose:
+Para rodar as APIs fora dos containers, configure a URL de cada serviço, `RABBITMQ_URL` e `ALERTAS_URL` conforme [isolamento de dados](docs/isolamento-dados.md). O comando db:migrate exige URLs administrativas na sessão, com roles já provisionados. Com o PostgreSQL do Compose:
 
 ```sh
 npm ci
@@ -343,13 +366,17 @@ No PowerShell, defina `$env:API_URL` antes de executar Python. Para as demais AP
 
 | Variável | Uso |
 |---|---|
-| `DATABASE_URL` | Conexão Prisma com o PostgreSQL. |
+| `DATABASE_URL` | Conexão Prisma específica do processo, com usuário e schema próprios. |
+| `ALAGAMENTO_DATABASE_URL`, `QUALIDADE_AR_DATABASE_URL`, `TRANSITO_DATABASE_URL`, `ALERTAS_DATABASE_URL` | URLs distintas para iniciar os serviços no mesmo host. |
+| `MIGRATION_DATABASE_URL_*` | URLs de cada schema para `aps_migracao`; exigidas no deploy de migrations. |
+| `ADMIN_DATABASE_URL` | Administração explícita de roles, cópia e retorno; não usada pelos processos de runtime. |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Preparação do banco/Compose; Kubernetes usa ConfigMap e Secret. |
 | `DB_PORT`, `ALAGAMENTO_API_PORT`, `QUALIDADE_AR_API_PORT`, `TRANSITO_API_PORT` | Portas publicadas pelo Compose. |
 | `PORT` | Porta do processo de cada API; os padrões são 3001, 3002 e 3003. |
 | `REDIS_URL` | Cache opcional das APIs; vazio desabilita. |
-| `RABBITMQ_URL` | Conexão exigida pelo worker. |
-| `WORKER_PORT` | Porta HTTP de health do worker. |
+| `RABBITMQ_URL` | Conexão exigida pelos publicadores das APIs e pelo consumidor do worker. |
+| `ALERTAS_URL` | Endereço HTTP interno do worker para as APIs consultarem alertas. |
+| `WORKER_PORT` | Porta HTTP interna de health e consulta do worker. |
 | `ALERTA_NIVEL_CORREGO_CM`, `ALERTA_MP25`, `ALERTA_OCUPACAO` | Limites usados na inicialização do worker. |
 | `API_URL` | Destino dos simuladores Python. |
 
@@ -357,11 +384,11 @@ Modelos: [.env.example](.env.example) para desenvolvimento/Compose e [.env.k8s.e
 
 ## Banco, migrations e compatibilidade
 
-O [schema](prisma/schema.prisma) contém três modelos de sensores, três de leituras e os modelos compartilhados `TarefaAlerta` e `Alerta`. Os nomes de sensores são únicos dentro de seu cadastro. A estação pertence a `SensorQualidadeAr`.
+Os schemas atuais ficam em `prisma/alagamento`, `prisma/qualidade-ar`, `prisma/transito` e `prisma/alertas`. Cada API possui sensores, leituras e tarefas locais; somente o worker acessa `Alerta`. Os nomes de sensores são únicos dentro de seu cadastro. A estação pertence a `SensorQualidadeAr`. O [schema anterior](prisma/schema.prisma) permanece para administração e testes históricos.
 
 O histórico de [migrations](prisma/migrations) inclui a separação de sensores, os tipos `NIVEL_CORREGO`, `PLUVIOMETRO` e `NIVEL_VIA`, a correção de `NO3/no3` para `NO2/no2`, a estação no cadastro e a criação aditiva de tarefas/alertas. As migrations antigas permanecem versionadas. As restaurações recentes preservam dados existentes; detalhes dos cadastros legados estão no [guia de sensores](docs/sensores.md).
 
-`npm run db:migrate` aplica migrations pendentes com `prisma migrate deploy`. `npm run db:generate` gera o Client; `npm run build` gera o Client e compila TypeScript. Gerar o Client não aplica alterações nas tabelas. Use as migrations antes de iniciar uma versão que depende da nova estrutura.
+`npm run db:migrate` aplica os quatro históricos novos com `prisma migrate deploy` e grants explícitos; exige roles/schemas previamente provisionados e as quatro URLs de migration na sessão. `npm run db:generate` gera os clients; `npm run build` gera, compila e copia os clients para `dist`. Gerar clients não altera tabelas nem copia dados. Consulte [isolamento e migração](docs/isolamento-dados.md) para instalação, cópia e retorno.
 
 ## Carga e gráficos de desempenho
 
@@ -435,27 +462,32 @@ python -m unittest discover -s tests -p 'test_desempenho.py' -v
 | `npm run test:transito` | Contratos, services e controllers de trânsito. |
 | `npm run test:cache` | Cache, invalidação, isolamento, expiração e transporte Redis. |
 | `npm run test:alertas` | Regras, configuração, mensagens, migration e integração de alertas. |
+| `npm run docs:validate` | Estrutura OpenAPI, referências, JSON Schema e exemplos, sem serviços externos. |
+| `npm run docs:serve` | Visualizador Swagger local na porta 3080. |
+| `npm run test:openapi` | Schemas, inventário de rotas e conformidade HTTP; PostgreSQL descartável com TEST_ADMIN_DATABASE_URL. |
+| `npm run test:isolamento` | Clientes HTTP/AMQP, migração, permissões e concorrência das outboxes. |
 | `npm test` | Build, tipos e suíte completa, com arquivos em sequência. |
 
-As suítes específicas podem rodar sem serviços externos, ignorando integrações cujas variáveis não estão definidas. A suíte principal **exige `TEST_DATABASE_URL`**, pois inclui testes HTTP com PostgreSQL real.
+As suítes podem rodar sem serviços externos, ignorando integrações cujas variáveis não estão definidas. Teste ignorado não significa integração aprovada. Na revisão APP-03, testes HTTP/SQL criam bancos descartáveis com as quatro contas de runtime.
 
 | Variável de teste | Requisito |
 |---|---|
-| `TEST_DATABASE_URL` | Banco exclusivo de testes com todas as migrations aplicadas. |
+| `TEST_ADMIN_DATABASE_URL` | Administrador de instância PostgreSQL exclusiva de testes; cria/remove bancos aleatórios e provisiona papéis de teste. |
+| `TEST_DATABASE_URL` | PostgreSQL exclusivo para testes históricos de migrations em schemas temporários. |
 | `TEST_REDIS_URL` | Instância Redis exclusiva; o teste limpa suas chaves de sensores. |
-| `TEST_RABBITMQ_URL` | Broker exclusivo; a integração de alertas limpa suas filas. Requer também PostgreSQL. |
+| `TEST_RABBITMQ_URL` | Broker/vhost exclusivo; a integração de alertas limpa suas filas. Requer também `TEST_ADMIN_DATABASE_URL`. |
 
-Para a suíte completa sem testes ignorados, prepare os três serviços e configure as três variáveis. Exemplo em bash/zsh, substituindo usuários, senhas e endereços de teste:
+Para a suíte completa sem testes ignorados, prepare PostgreSQL, Redis e RabbitMQ exclusivos e configure as quatro variáveis. Exemplo em bash/zsh, substituindo usuários, senhas e endereços de teste:
 
 ```sh
 export TEST_DATABASE_URL='postgresql://USUARIO:SENHA@localhost:5433/aps_test'
+export TEST_ADMIN_DATABASE_URL='postgresql://ADMIN:SENHA@localhost:5433/postgres?schema=public'
 export TEST_REDIS_URL='redis://localhost:16379'
 export TEST_RABBITMQ_URL='amqp://USUARIO:SENHA@localhost:15673?heartbeat=5'
-DATABASE_URL="$TEST_DATABASE_URL" npm run db:migrate
 npm test
 ```
 
-No PowerShell, variáveis de ambiente usam `$env:NOME = 'valor'`; aponte `DATABASE_URL` para o banco de testes ao aplicar suas migrations. Use somente instâncias exclusivas para essas integrações.
+No PowerShell, variáveis de ambiente usam `$env:NOME = 'valor'`. A fixture aplica as migrations novas nos bancos descartáveis. Use somente instâncias exclusivas para essas integrações.
 
 A cobertura inclui os dez tipos de sensor, normalização, nomes duplicados, sensor inexistente, medidas incompatíveis/misturadas, timestamps, serialização, integridade SQL, rollback de leitura/trabalho, limites de alerta, reentrega, idempotência e isolamento dos domínios.
 
