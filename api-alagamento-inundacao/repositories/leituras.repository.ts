@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@prisma/client'
+import type { Prisma, PrismaClient } from '../../generated/prisma/alagamento/index.js'
 import type { MedidaAlagamento } from '../contracts.js'
 
 type NovaLeitura = { sensorId: number; timestamp: Date } & MedidaAlagamento

@@ -1,10 +1,10 @@
-import { createAlertasRepository } from '../shared/alertas/alertas.repository.js'
-import { createAlertasService } from '../shared/alertas/alertas.service.js'
+import { alertasNaoConfigurados } from '../shared/alertas/cliente.js'
+import type { ConsultaAlertas } from '../shared/alertas/contracts.js'
 import { createAlertasController } from '../shared/alertas/alertas.controller.js'
 import { semCache, type Cache } from '../shared/cache.js'
 import express, { type Express } from 'express'
 import { identificarInstancia } from '../shared/identificacao.js'
-import type { PrismaClient } from '@prisma/client'
+import type { PrismaClient } from '../generated/prisma/alagamento/index.js'
 import type { ApiRequest, ApiResponse, LiveResponse, ReadyResponse } from '../shared/http.js'
 import { createSensoresController } from './controllers/sensores.controller.js'
 import { createLeiturasController } from './controllers/leituras.controller.js'
@@ -13,7 +13,7 @@ import { createLeiturasService } from './services/leituras.service.js'
 import { createSensoresRepository } from './repositories/sensores.repository.js'
 import { createLeiturasRepository } from './repositories/leituras.repository.js'
 
-export function createApp(prisma: PrismaClient, cache: Cache = semCache): Express {
+export function createApp(prisma: PrismaClient, cache: Cache = semCache, alertas: ConsultaAlertas = alertasNaoConfigurados): Express {
   const sensoresRepository = createSensoresRepository(prisma, cache)
   const leiturasRepository = createLeiturasRepository(prisma)
   const sensoresService = createSensoresService(sensoresRepository)
@@ -39,8 +39,7 @@ export function createApp(prisma: PrismaClient, cache: Cache = semCache): Expres
     }
   })
 
-  const alertasService = createAlertasService(createAlertasRepository(prisma))
-  const alertasController = createAlertasController(alertasService, 'ALAGAMENTO')
+  const alertasController = createAlertasController(alertas, 'ALAGAMENTO')
   app.get('/get/alertas', alertasController.listar)
   app.get('/get/sensores', sensoresController.listar)
   app.post('/send/sensor', sensoresController.cadastrar)

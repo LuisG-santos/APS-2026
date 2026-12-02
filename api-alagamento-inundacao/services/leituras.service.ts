@@ -1,4 +1,4 @@
-import type { TipoSensorAlagamento } from '@prisma/client'
+import type { TipoSensorAlagamento } from '../../generated/prisma/alagamento/index.js'
 import { isFiniteNumber, parseSensorTimestamp } from '../../shared/validation.js'
 import type { AlagamentoBody, MedidaAlagamento } from '../contracts.js'
 import { ErroAlagamento } from '../errors.js'

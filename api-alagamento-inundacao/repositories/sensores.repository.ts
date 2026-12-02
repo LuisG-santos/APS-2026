@@ -1,5 +1,5 @@
 import { consultarSensoresComCache, semCache, type Cache } from '../../shared/cache.js'
-import { Prisma, type PrismaClient } from '@prisma/client'
+import { Prisma, type PrismaClient } from '../../generated/prisma/alagamento/index.js'
 import type { SensorAlagamentoBody } from '../contracts.js'
 import { ErroAlagamento } from '../errors.js'
 
