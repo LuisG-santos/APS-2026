@@ -26,7 +26,10 @@ foreach ($line in [System.IO.File]::ReadAllLines($EnvFile, [System.Text.Encoding
     $separator = $trimmed.IndexOf('=')
     if ($separator -lt 1) { throw 'Linha invalida no .env.k8s. Use CHAVE=valor.' }
     $key = $trimmed.Substring(0, $separator).Trim()
-    if ($key -notin @('POSTGRES_USER', 'POSTGRES_PASSWORD')) {
+    # O exemplo tambem lista as contas isoladas. Este gerador usa somente a administrativa.
+    if ($key -notin @('POSTGRES_USER', 'POSTGRES_PASSWORD', 'POSTGRES_DB',
+        'MIGRATION_DB_PASSWORD', 'ALAGAMENTO_DB_PASSWORD', 'QUALIDADE_AR_DB_PASSWORD',
+        'TRANSITO_DB_PASSWORD', 'ALERTAS_DB_PASSWORD')) {
         throw "Chave nao reconhecida no .env.k8s: $key"
     }
     if ($settings.ContainsKey($key)) { throw "Chave repetida no .env.k8s: $key" }
@@ -49,9 +52,6 @@ function ConvertTo-Base64([string]$Value) {
     [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($Value))
 }
 
-$userEncoded = [Uri]::EscapeDataString($settings.POSTGRES_USER)
-$passwordEncoded = [Uri]::EscapeDataString($settings.POSTGRES_PASSWORD)
-$databaseUrl = 'postgresql://{0}:{1}@banco:5432/aps?connection_limit=5&pool_timeout=3&connect_timeout=2' -f $userEncoded, $passwordEncoded
 $secret = [ordered]@{
     apiVersion = 'v1'
     kind = 'Secret'
@@ -60,11 +60,14 @@ $secret = [ordered]@{
     data = [ordered]@{
         POSTGRES_USER = ConvertTo-Base64 $settings.POSTGRES_USER
         POSTGRES_PASSWORD = ConvertTo-Base64 $settings.POSTGRES_PASSWORD
-        DATABASE_URL = ConvertTo-Base64 $databaseUrl
     }
 }
 
 [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($OutputFile)) | Out-Null
 # JSON tambem e YAML valido e dispensa modulos extras no PowerShell.
 [System.IO.File]::WriteAllText($OutputFile, ($secret | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false))
+# PowerShell 7 em Unix; Windows usa as permissoes do diretorio do usuario.
+if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix) {
+    [System.IO.File]::SetUnixFileMode($OutputFile, [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite)
+}
 Write-Output "Secret gravado em $OutputFile. As credenciais nao foram exibidas."

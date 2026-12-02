@@ -6,6 +6,7 @@ generated/
 !.env.example
 !.env.k8s.example
 /k8s/*.local.yaml
+/k8s/*.local.yml
 /evidencias/*.local.json
 *.log
 *.tsbuildinfo
