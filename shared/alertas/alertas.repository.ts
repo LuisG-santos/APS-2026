@@ -1,33 +1,20 @@
-import type { DominioAlerta, PrismaClient } from '@prisma/client'
+import type { PrismaClient } from '../../generated/prisma/alertas/index.js'
+import type { DominioAlerta, EventoAlerta } from './contracts.js'
+export type { EventoAlerta } from './contracts.js'
 
-export type EventoAlerta = {
-  dominio: DominioAlerta
-  leituraId: number
-  sensorId: number
-  valor: number
-  timestamp: Date
-}
-
+// O client gerado deste processo não contém sensores, leituras ou outboxes.
 export function createAlertasRepository(prisma: PrismaClient) {
   return {
     listar(dominio: DominioAlerta) {
       return prisma.alerta.findMany({ where: { dominio }, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }] })
     },
-    buscarPendentes() {
-      return prisma.tarefaAlerta.findMany({ orderBy: { id: 'asc' }, take: 100 })
-    },
-    async removerPendente(id: number) {
-      await prisma.tarefaAlerta.delete({ where: { id } })
-    },
     salvar(evento: EventoAlerta, limite: number) {
       return prisma.alerta.upsert({
         where: { dominio_leituraId: { dominio: evento.dominio, leituraId: evento.leituraId } },
-        create: { ...evento, limite },
-        update: {}
+        create: { ...evento, limite }, update: {}
       })
     },
     async verificarConexao() { await prisma.$queryRaw`SELECT 1` }
   }
 }
-
 export type AlertasRepository = ReturnType<typeof createAlertasRepository>

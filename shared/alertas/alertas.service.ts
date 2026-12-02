@@ -1,4 +1,4 @@
-import type { DominioAlerta } from '@prisma/client'
+import { isDominioAlerta, type DominioAlerta } from './contracts.js'
 import { isRecord, isSensorId, parseSensorTimestamp } from '../validation.js'
 import type { AlertasRepository, EventoAlerta } from './alertas.repository.js'
 
@@ -22,7 +22,7 @@ export type Limites = ReturnType<typeof carregarLimites>
 export function lerEvento(json: string): EventoAlerta {
   const valor: unknown = JSON.parse(json)
   if (!isRecord(valor) || valor.versao !== 1 ||
-      typeof valor.dominio !== 'string' || !['ALAGAMENTO', 'QUALIDADE_AR', 'TRANSITO'].includes(valor.dominio) ||
+      !isDominioAlerta(valor.dominio) ||
       !isSensorId(valor.leituraId) || !isSensorId(valor.sensorId) ||
       typeof valor.valor !== 'number' || !Number.isFinite(valor.valor) || typeof valor.timestamp !== 'string') {
     throw new Error('Evento de alerta invalido')
@@ -39,15 +39,6 @@ export function createAlertasService(repository: AlertasRepository, limites: Lim
     async processar(evento: EventoAlerta) {
       const limite = limites[evento.dominio]
       return evento.valor > limite ? repository.salvar(evento, limite) : null
-    },
-    async publicarPendentes(enviar: (evento: EventoAlerta) => Promise<void>) {
-      const tarefas = await repository.buscarPendentes()
-      for (const tarefa of tarefas) {
-        const { dominio, leituraId, sensorId, valor, timestamp } = tarefa
-        await enviar({ dominio, leituraId, sensorId, valor, timestamp })
-        await repository.removerPendente(tarefa.id)
-      }
-      return tarefas.length
     }
   }
 }
