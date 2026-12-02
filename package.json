@@ -9,10 +9,10 @@
     "api-transito-e-transporte"
   ],
   "scripts": {
-    "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate deploy",
-    "db:validate": "prisma validate",
-    "build": "npm run db:generate && tsc",
+    "db:generate": "node scripts/prisma.mjs generate",
+    "db:migrate": "node scripts/prisma.mjs migrate",
+    "db:validate": "node scripts/prisma.mjs validate",
+    "build": "npm run db:generate && tsc && node scripts/copiar-clients.mjs",
     "dev:alagamento": "tsx api-alagamento-inundacao/index.ts",
     "dev:qualidade-ar": "tsx api-qualidade-do-ar/index.ts",
     "dev:transito": "tsx api-transito-e-transporte/index.ts",
@@ -20,13 +20,21 @@
     "test:alagamento": "npm run build && npm run typecheck && node --test tests/alagamento.contracts.test.mjs tests/alagamento.services.test.mjs tests/alagamento.controllers.test.mjs tests/alagamento.migration.test.mjs",
     "test:qualidade-ar": "npm run build && npm run typecheck && node --test tests/qualidade-ar.contracts.test.mjs tests/qualidade-ar.services.test.mjs tests/qualidade-ar.controllers.test.mjs tests/qualidade-ar.migration.test.mjs tests/qualidade-ar.resumo.test.mjs tests/qualidade-ar.resumo.integration.test.mjs",
     "test:transito": "npm run build && npm run typecheck && node --test tests/transito.contracts.test.mjs tests/transito.services.test.mjs tests/transito.controllers.test.mjs",
-    "test": "npm run build && npm run typecheck && node --test --test-concurrency=1 tests/transito.contracts.test.mjs tests/transito.services.test.mjs tests/transito.controllers.test.mjs tests/api.test.mjs tests/alagamento.contracts.test.mjs tests/alagamento.services.test.mjs tests/alagamento.controllers.test.mjs tests/alagamento.migration.test.mjs tests/qualidade-ar.contracts.test.mjs tests/qualidade-ar.services.test.mjs tests/qualidade-ar.controllers.test.mjs tests/qualidade-ar.migration.test.mjs tests/cache.test.mjs tests/cache.redis.test.mjs tests/alertas.test.mjs tests/alertas.integration.test.mjs tests/alertas.migration.test.mjs tests/identificacao.test.mjs tests/qualidade-ar.resumo.test.mjs tests/qualidade-ar.resumo.integration.test.mjs",
+    "test": "npm run build && npm run typecheck && node --test --test-concurrency=1 tests/transito.contracts.test.mjs tests/transito.services.test.mjs tests/transito.controllers.test.mjs tests/api.test.mjs tests/alagamento.contracts.test.mjs tests/alagamento.services.test.mjs tests/alagamento.controllers.test.mjs tests/alagamento.migration.test.mjs tests/qualidade-ar.contracts.test.mjs tests/qualidade-ar.services.test.mjs tests/qualidade-ar.controllers.test.mjs tests/qualidade-ar.migration.test.mjs tests/cache.test.mjs tests/cache.redis.test.mjs tests/alertas.test.mjs tests/alertas.integration.test.mjs tests/alertas.migration.test.mjs tests/identificacao.test.mjs tests/qualidade-ar.resumo.test.mjs tests/qualidade-ar.resumo.integration.test.mjs tests/isolamento.test.mjs tests/isolamento.integration.test.mjs tests/openapi.test.mjs tests/openapi.integration.test.mjs",
     "test:cache": "npm run build && node --test tests/cache.test.mjs tests/cache.redis.test.mjs",
     "dev:worker": "tsx shared/alertas/index.ts",
     "start:worker": "node dist/shared/alertas/index.js",
     "test:alertas": "npm run build && npm run typecheck && node --test tests/alertas.test.mjs tests/alertas.integration.test.mjs tests/alertas.migration.test.mjs",
     "test:desempenho": "python3 -m unittest discover -s tests -p \"test_*.py\" -v",
-    "test:etapa5": "python3 -m unittest discover -s tests -p test_etapa5.py -v"
+    "test:etapa5": "python3 -m unittest discover -s tests -p test_etapa5.py -v",
+    "test:isolamento": "npm run build && npm run typecheck && node --test --test-concurrency=1 tests/isolamento.test.mjs tests/isolamento.integration.test.mjs",
+    "db:provisionar": "node scripts/banco/isolamento.mjs provisionar",
+    "db:copiar-legado": "node scripts/banco/isolamento.mjs copiar-legado",
+    "db:conferir-legado": "node scripts/banco/isolamento.mjs conferir",
+    "db:reverter-legado": "node scripts/banco/isolamento.mjs reverter",
+    "docs:validate": "node scripts/openapi/validar.mjs",
+    "docs:serve": "node scripts/openapi/servir.mjs",
+    "test:openapi": "npm run build && npm run typecheck && npm run docs:validate && node --test --test-concurrency=1 tests/openapi.test.mjs tests/openapi.integration.test.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
@@ -36,10 +44,14 @@
     "redis": "5.12.1"
   },
   "devDependencies": {
+    "@apidevtools/swagger-parser": "^12.1.0",
     "@types/amqplib": "0.10.8",
     "@types/express": "^5.0.6",
     "@types/node": "^26.4.1",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "prisma": "^6.19.3",
+    "swagger-ui-dist": "^5.36.0",
     "tsx": "^4.19.2",
     "typescript": "^7.0.2"
   }
