@@ -12,3 +12,8 @@ tests
 docs
 k8s
 scripts/k8s
+output
+evidencias
+coverage
+**/.venv
+**/.venv-*

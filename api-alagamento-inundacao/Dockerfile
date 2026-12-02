@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim AS build
+FROM node:22.23.5-bookworm-slim AS build
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends openssl \
@@ -30,7 +30,7 @@ FROM build AS production-dependencies
 
 RUN npm prune --omit=dev
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:22.23.5-bookworm-slim AS runtime
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends openssl \

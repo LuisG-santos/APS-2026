@@ -1,11 +1,11 @@
-FROM node:22-bookworm-slim AS build
+FROM node:22.23.5-bookworm-slim AS build
 WORKDIR /app
 COPY --chown=node:node cliente-web/server.mjs ./server.mjs
 COPY --chown=node:node cliente-web/public ./public
 USER node
 RUN node --check server.mjs && node --check public/app.mjs
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:22.23.5-bookworm-slim AS runtime
 ENV NODE_ENV=production PORT=8080
 WORKDIR /app
 COPY --from=build --chown=node:node /app/server.mjs ./server.mjs
