@@ -1,4 +1,4 @@
-import { TipoSensorQualidadeAr, type Prisma, type SensorQualidadeAr } from '@prisma/client'
+import { TipoSensorQualidadeAr, type Prisma, type SensorQualidadeAr } from '../generated/prisma/qualidade-ar/index.js'
 import type { CreatedJson, ReadingJson } from '../shared/serialization.js'
 import { isFiniteNumber, isNonEmptyString, isRecord, isSensorId } from '../shared/validation.js'
 

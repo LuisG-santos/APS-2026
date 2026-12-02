@@ -1,5 +1,5 @@
 import { consultarSensoresComCache, semCache, type Cache } from '../../shared/cache.js'
-import { Prisma, type PrismaClient } from '@prisma/client'
+import { Prisma, type PrismaClient } from '../../generated/prisma/qualidade-ar/index.js'
 import type { SensorQualidadeArBody } from '../contracts.js'
 import { ErroQualidadeAr } from '../errors.js'
 

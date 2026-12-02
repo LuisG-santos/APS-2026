@@ -1,4 +1,4 @@
-import type { TipoSensorQualidadeAr } from '@prisma/client'
+import type { TipoSensorQualidadeAr } from '../../generated/prisma/qualidade-ar/index.js'
 import { isFiniteNumber, parseSensorTimestamp } from '../../shared/validation.js'
 import type { QualidadeArBody, MedidaQualidadeAr, MediaEstacoesQuery } from '../contracts.js'
 import { ErroQualidadeAr } from '../errors.js'

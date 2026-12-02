@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@prisma/client'
+import type { Prisma, PrismaClient } from '../../generated/prisma/qualidade-ar/index.js'
 import type { MedidaQualidadeAr, MediaEstacao } from '../contracts.js'
 
 type NovaLeitura = { sensorId: number; timestamp: Date } & MedidaQualidadeAr
@@ -10,8 +10,8 @@ export function createLeiturasRepository(prisma: PrismaClient) {
       // O tagged template do Prisma envia as datas como parâmetros SQL.
       return prisma.$queryRaw<MediaEstacao[]>`
         SELECT s."estacao", COUNT(*)::int AS "quantidade", AVG(l."mp25") AS "mediaMp25"
-        FROM "QualidadeAr" l
-        JOIN "SensorQualidadeAr" s ON s."id" = l."sensorId"
+        FROM "qualidade_ar"."QualidadeAr" l
+        JOIN "qualidade_ar"."SensorQualidadeAr" s ON s."id" = l."sensorId"
         WHERE s."tipo" = 'MP25' AND l."mp25" IS NOT NULL
           AND l."timestamp" >= ${de} AND l."timestamp" < ${ate}
         GROUP BY s."estacao"
