@@ -1,7 +1,10 @@
 name: aps-2026
 
-x-database-environment: &database-environment
-  DATABASE_URL: postgresql://${POSTGRES_USER:?Configure POSTGRES_USER no .env}:${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD no .env}@db:5432/${POSTGRES_DB:?Configure POSTGRES_DB no .env}
+x-migration-environment: &migration-environment
+  MIGRATION_DATABASE_URL_ALAGAMENTO: ${COMPOSE_MIGRATION_DATABASE_URL_ALAGAMENTO:?Configure COMPOSE_MIGRATION_DATABASE_URL_ALAGAMENTO}
+  MIGRATION_DATABASE_URL_QUALIDADE_AR: ${COMPOSE_MIGRATION_DATABASE_URL_QUALIDADE_AR:?Configure COMPOSE_MIGRATION_DATABASE_URL_QUALIDADE_AR}
+  MIGRATION_DATABASE_URL_TRANSITO: ${COMPOSE_MIGRATION_DATABASE_URL_TRANSITO:?Configure COMPOSE_MIGRATION_DATABASE_URL_TRANSITO}
+  MIGRATION_DATABASE_URL_ALERTAS: ${COMPOSE_MIGRATION_DATABASE_URL_ALERTAS:?Configure COMPOSE_MIGRATION_DATABASE_URL_ALERTAS}
 
 x-api-defaults: &api-defaults
   restart: unless-stopped
@@ -28,12 +31,12 @@ services:
       retries: 10
 
   migrate:
-    image: aps-migrate:1.1.0
+    image: aps-migrate:app03-v1
     build:
       context: .
       dockerfile: api-alagamento-inundacao/Dockerfile
       target: migrate
-    environment: *database-environment
+    environment: *migration-environment
     command: ["npm", "run", "db:migrate"]
     depends_on:
       db:
@@ -42,12 +45,14 @@ services:
 
   api-alagamento:
     <<: *api-defaults
-    image: aps-alagamento:1.1.0
+    image: aps-alagamento:app03-v1
     build:
       context: .
       dockerfile: api-alagamento-inundacao/Dockerfile
     environment:
-      <<: *database-environment
+      DATABASE_URL: ${COMPOSE_ALAGAMENTO_DATABASE_URL:?Configure COMPOSE_ALAGAMENTO_DATABASE_URL}
+      RABBITMQ_URL: ${COMPOSE_RABBITMQ_URL:?Configure COMPOSE_RABBITMQ_URL}
+      ALERTAS_URL: ${COMPOSE_ALERTAS_URL:?Configure COMPOSE_ALERTAS_URL}
       PORT: "3001"
     ports:
       - "${ALAGAMENTO_API_PORT:-3001}:3001"
@@ -59,12 +64,14 @@ services:
 
   api-qualidade-ar:
     <<: *api-defaults
-    image: aps-qualidade-ar:1.1.0
+    image: aps-qualidade-ar:app03-v1
     build:
       context: .
       dockerfile: api-qualidade-do-ar/Dockerfile
     environment:
-      <<: *database-environment
+      DATABASE_URL: ${COMPOSE_QUALIDADE_AR_DATABASE_URL:?Configure COMPOSE_QUALIDADE_AR_DATABASE_URL}
+      RABBITMQ_URL: ${COMPOSE_RABBITMQ_URL:?Configure COMPOSE_RABBITMQ_URL}
+      ALERTAS_URL: ${COMPOSE_ALERTAS_URL:?Configure COMPOSE_ALERTAS_URL}
       PORT: "3002"
     ports:
       - "${QUALIDADE_AR_API_PORT:-3002}:3002"
@@ -76,12 +83,14 @@ services:
 
   api-transito:
     <<: *api-defaults
-    image: aps-transito:1.1.0
+    image: aps-transito:app03-v1
     build:
       context: .
       dockerfile: api-transito-e-transporte/Dockerfile
     environment:
-      <<: *database-environment
+      DATABASE_URL: ${COMPOSE_TRANSITO_DATABASE_URL:?Configure COMPOSE_TRANSITO_DATABASE_URL}
+      RABBITMQ_URL: ${COMPOSE_RABBITMQ_URL:?Configure COMPOSE_RABBITMQ_URL}
+      ALERTAS_URL: ${COMPOSE_ALERTAS_URL:?Configure COMPOSE_ALERTAS_URL}
       PORT: "3003"
     ports:
       - "${TRANSITO_API_PORT:-3003}:3003"

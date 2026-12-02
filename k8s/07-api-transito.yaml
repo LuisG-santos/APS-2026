@@ -37,19 +37,19 @@ spec:
       terminationGracePeriodSeconds: 30
       initContainers:
       - name: aguardar-migrations
-        image: aps-migrate:etapa3-v5
+        image: aps-migrate:app03-v1
         imagePullPolicy: IfNotPresent
         command:
         - sh
         - -ec
         args:
-        - until node node_modules/prisma/build/index.js migrate status; do echo "Aguardando banco e migrations...";
+        - until node scripts/prisma.mjs status transito; do echo "Aguardando banco e migrations...";
           sleep 5; done
         env:
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:
-              name: aps-db
+              name: aps-db-transito
               key: DATABASE_URL
         resources:
           requests:
@@ -71,7 +71,7 @@ spec:
           preStop:
             exec:
               command: [sh, -c, "sleep 5"]
-        image: aps-transito:etapa4-v2
+        image: aps-transito:app03-v1
         imagePullPolicy: IfNotPresent
         ports:
         - name: http
@@ -81,12 +81,17 @@ spec:
             name: aps-config
         env:
         - name: APP_VERSION
-          value: etapa4-v2
+          value: app03-v1
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:
-              name: aps-db
+              name: aps-db-transito
               key: DATABASE_URL
+        - name: RABBITMQ_URL
+          valueFrom:
+            secretKeyRef:
+              name: aps-fila
+              key: RABBITMQ_URL
         - name: PORT
           valueFrom:
             configMapKeyRef:

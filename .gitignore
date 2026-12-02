@@ -25,3 +25,7 @@ Thumbs.db
 .venv/
 /.local/
 /evidencias 
+/output/
+
+# Guias locais de correção da APS.
+/docs/correcao/

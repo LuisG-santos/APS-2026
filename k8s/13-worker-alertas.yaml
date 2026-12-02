@@ -36,15 +36,15 @@ spec:
       terminationGracePeriodSeconds: 30
       initContainers:
       - name: aguardar-migrations
-        image: aps-migrate:etapa3-v5
+        image: aps-migrate:app03-v1
         imagePullPolicy: IfNotPresent
         command: [sh, -ec]
-        args: ['until node node_modules/prisma/build/index.js migrate status; do echo "Aguardando banco e migrations..."; sleep 5; done']
+        args: ['until node scripts/prisma.mjs status alertas; do echo "Aguardando banco e migrations..."; sleep 5; done']
         env:
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:
-              name: aps-db
+              name: aps-db-alertas
               key: DATABASE_URL
         resources:
           requests:
@@ -61,7 +61,7 @@ spec:
             drop: [ALL]
       containers:
       - name: worker
-        image: aps-worker:etapa3-v5.1
+        image: aps-worker:app03-v1
         imagePullPolicy: IfNotPresent
         envFrom:
         - configMapRef:
@@ -70,7 +70,7 @@ spec:
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:
-              name: aps-db
+              name: aps-db-alertas
               key: DATABASE_URL
         - name: RABBITMQ_URL
           valueFrom:

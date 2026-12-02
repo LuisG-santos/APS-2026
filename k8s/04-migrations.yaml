@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: aps-migrate-etapa3-v5
+  name: aps-migrate-app03-v1
   namespace: aps
 spec:
   backoffLimit: 6
@@ -15,18 +15,33 @@ spec:
       restartPolicy: OnFailure
       containers:
       - name: migrate
-        image: aps-migrate:etapa3-v5
+        image: aps-migrate:app03-v1
         imagePullPolicy: IfNotPresent
         command:
         - npm
         - run
         - db:migrate
         env:
-        - name: DATABASE_URL
+        - name: MIGRATION_DATABASE_URL_ALAGAMENTO
           valueFrom:
             secretKeyRef:
-              name: aps-db
-              key: DATABASE_URL
+              name: aps-db-migracao
+              key: MIGRATION_DATABASE_URL_ALAGAMENTO
+        - name: MIGRATION_DATABASE_URL_QUALIDADE_AR
+          valueFrom:
+            secretKeyRef:
+              name: aps-db-migracao
+              key: MIGRATION_DATABASE_URL_QUALIDADE_AR
+        - name: MIGRATION_DATABASE_URL_TRANSITO
+          valueFrom:
+            secretKeyRef:
+              name: aps-db-migracao
+              key: MIGRATION_DATABASE_URL_TRANSITO
+        - name: MIGRATION_DATABASE_URL_ALERTAS
+          valueFrom:
+            secretKeyRef:
+              name: aps-db-migracao
+              key: MIGRATION_DATABASE_URL_ALERTAS
         envFrom:
         - configMapRef:
             name: aps-config
