@@ -60,7 +60,7 @@ Após concluir o corte/validação da APP-03 e preparar as imagens nos nós, o g
 
 O Compose agora inclui `cliente-web` e um gateway Traefik com os mesmos prefixos das APIs. `GATEWAY_PORT`, exemplificado em `.env.example`, tem padrão 30090 para evitar disputa com o NodePort 30080 do Kubernetes. O gateway aguarda saúde do cliente e das três APIs; configurações públicas são montadas como somente leitura, sem acesso ao socket Docker.
 
-**A pilha ainda é parcial até a APP-06:** Redis, RabbitMQ e worker não são iniciados pelo Compose atual. O provisionamento de contas/schemas e a migração da APP-03 continuam pré-requisitos. Não executar a subida sobre o banco anterior sem seguir [isolamento-dados.md](isolamento-dados.md). As URLs externas de broker/worker precisam estar configuradas enquanto a pilha não for completada.
+A APP-06 completou a pilha com Redis, RabbitMQ, worker e preparação do banco vazio antes das migrations. Consulte o [guia Compose](docker-compose.md) para executar e testar com APIs reais. Dados anteriores à separação exigem primeiro o procedimento de [isolamento e migração](isolamento-dados.md). Essa validação Compose não aplica o Ingress no cluster existente.
 
 `npm run dev:cliente` serve apenas os arquivos estáticos na porta 8080. Consultas necessitam do gateway; abrir essa porta diretamente não cria proxy para as APIs. Os contratos de consulta estão em [docs/openapi](openapi/README.md).
 

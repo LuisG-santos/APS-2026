@@ -51,7 +51,7 @@ Administração exige variáveis na sessão, sem carregamento automático de arq
 - `MIGRATION_DB_PASSWORD` e as quatro senhas de runtime: iguais às fornecidas ao gerar as URLs dos serviços.
 - `MIGRATION_DATABASE_URL_ALAGAMENTO`, `MIGRATION_DATABASE_URL_QUALIDADE_AR`, `MIGRATION_DATABASE_URL_TRANSITO`, `MIGRATION_DATABASE_URL_ALERTAS`: usuário aps_migracao e schema correto.
 
-Senhas com caracteres reservados devem ser codificadas na URL. O gerador de Secrets usa `URL` para essa codificação. O Compose recebe URLs completas em variáveis COMPOSE_* para não interpolar senhas sem codificação. Cliente e gateway foram incluídos na APP-05; completar a pilha com Redis/fila/worker continua sendo APP-06.
+Senhas com caracteres reservados devem ser codificadas na URL. O gerador de Secrets usa `URL` para essa codificação. O Compose recebe URLs completas em variáveis COMPOSE_* para não interpolar senhas sem codificação. O [Compose completo](docker-compose.md) inclui cliente, gateway, Redis, fila e worker. Seu job de preparação cria contas/schemas somente em banco vazio; em estrutura existente faz validação sem trocar senhas. A guarda de tabelas em public exige a migração manual e a conferência descritas abaixo antes da reutilização.
 
 ## Procedimento de instalação e migração
 
@@ -83,7 +83,7 @@ A cópia recusa destinos com dados. Preserva IDs públicos, datas, valores/NULLs
 
 ### Kubernetes
 
-As imagens novas usam `app03-v1`. Os manifestos apontam para os quatro Secrets de runtime e para `aps-db-migracao`; o banco mantém a credencial administrativa original. O Job é `aps-migrate-app03-v1`. Os init containers verificam o histórico de migration do próprio serviço.
+As imagens de APIs/worker/migrador usam `app06-v1`, alinhadas ao Compose validado. Os manifestos apontam para os quatro Secrets de runtime e para `aps-db-migracao`; o banco mantém a credencial administrativa original. O Job é `aps-migrate-app06-v1`. Os init containers verificam o histórico de migration do próprio serviço.
 
 Com as senhas novas já definidas na sessão, o gerador abaixo cria somente os cinco Secrets novos, com permissão de arquivo 600. Não lê `.env`/Secrets existentes e recusa sobrescrita:
 

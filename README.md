@@ -10,9 +10,12 @@ São **três APIs independentes**, com **dez tipos de sensor**, conectadas ao me
 
 | Guia | Conteúdo |
 |---|---|
-| [API](docs/project/api.md) | Funcionamento, camadas, sensores, banco, rotas, cache e alertas. |
-| [Docker](docs/project/docker.md) | Dockerfiles, estágios de build, imagens e Compose. |
-| [Kubernetes](docs/project/kubernetes.md) | Componentes, configurações, implantação e roteiro de apresentação. |
+| [API e sensores](docs/sensores.md) | Funcionamento, camadas, sensores, banco, rotas, cache e alertas. |
+| [Docker e Compose](docs/docker-compose.md) | Dockerfiles, preparação do banco, execução, persistência e teste isolado com APIs reais. |
+| [Configuração e infraestrutura](docs/infraestrutura-configuracao.md) | Segredos, separação de acessos, tags e auditoria dos manifestos sem acessar o cluster. |
+| [Kubernetes](docs/kubernetes.md) | Componentes, configurações, implantação e roteiro de apresentação. |
+| [Análise da campanha](docs/analise-campanha.md) | Repetições/tentativas, mediana/faixa, percentis agrupados, ganho e exportação rastreável. |
+| [Campanha corrigida](docs/experimentos-corrigidos.md) | Laboratório isolado, seis condições, repetições/tentativas, recuperação e metadados da versão atual. |
 | [Desempenho](docs/desempenho.md) | Carga POST/GET, linha de base por degraus, P50/P95/P99, distribuição por pod, recursos e gráficos. |
 | [OpenAPI e eventos](docs/openapi/README.md) | Contratos das três APIs e HTTP interno do worker, exemplos, Swagger local e importação no Postman. |
 | [Cliente web](docs/cliente-web.md) | Consulta dos três domínios pelo gateway, imagem, manifestos e laboratório isolado de navegador. |
@@ -90,7 +93,7 @@ O fluxo é **rota → controller → service → repository → banco**. Os serv
 
 ## APIs e rotas
 
-O cliente web fica na **raiz do gateway**, após implantação: Kubernetes `http://localhost:30080/` ou Compose `http://localhost:30090/`. As consultas usam a mesma origem com os prefixos abaixo. A implementação APP-05 foi validada em Docker/Traefik isolado com APIs simuladas; a atualização do cluster existente continua vinculada ao corte APP-03. Há uma [prévia isolada e instruções de teste](docs/cliente-web.md).
+O cliente web fica na **raiz do gateway**, após implantação: Kubernetes `http://localhost:30080/` ou Compose `http://localhost:30090/`. As consultas usam a mesma origem com os prefixos abaixo. O cliente foi validado com as três APIs reais, banco, cache e fila em Compose isolado (APP-06); a atualização do cluster existente continua vinculada ao corte APP-03. Há uma [prévia isolada e instruções de teste](docs/cliente-web.md).
 
 | API | Porta padrão no Compose/local | Base pelo Ingress |
 |---|---:|---|
@@ -239,11 +242,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/k8s/gerar-secret.ps1
 node scripts/k8s/gerar-secret-fila.mjs
 ```
 
-O primeiro script gera `k8s/02-secret.local.yaml` para PostgreSQL; o segundo gera `k8s/02-fila-secret.local.yaml` com senha aleatória para RabbitMQ. Os arquivos reais de ambiente e Secrets locais são ignorados pelo Git. Preserve credenciais de volumes já inicializados: mudar somente o Secret não altera a senha existente no banco ou broker.
+O primeiro script gera `k8s/02-secret.local.yaml` somente com usuário/senha administrativos do PostgreSQL; o segundo gera `k8s/02-fila-secret.local.yaml` com senha aleatória para RabbitMQ. Os arquivos reais de ambiente e Secrets locais são ignorados pelo Git. A APP-07 retirou o Secret local da fila do índice, preservando o arquivo no computador; isso não remove versões anteriores do histórico. Preserve credenciais de volumes já inicializados: mudar somente o Secret não altera a senha existente no banco ou broker.
 
 Na revisão APP-03, também são necessários cinco Secrets novos: quatro conexões de runtime e uma de migrations. Com as senhas correspondentes fornecidas pela sessão, execute `node scripts/k8s/gerar-secret-isolamento.mjs`. Esse gerador não lê arquivos de ambiente e não cria usuários no banco. Siga o [procedimento de provisionamento e migração](docs/isolamento-dados.md) antes de iniciar os Deployments novos. Em banco legado, a cópia precisa terminar antes de liberar worker, APIs e HPA.
 
-No macOS/Linux com PowerShell instalado, use `pwsh` no lugar de `powershell`. O [guia Docker](docs/project/docker.md) também mostra o build direto pela CLI.
+No macOS/Linux com PowerShell instalado, use `pwsh` no lugar de `powershell`. O [guia Docker](docs/docker-compose.md) também mostra o build direto pela CLI.
 
 ### Build e implantação
 
@@ -252,7 +255,7 @@ Os comandos abaixo pressupõem roles/schemas provisionados e o procedimento de c
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/k8s/build-imagens.ps1
 kubectl apply -f k8s/
-kubectl wait -n aps --for=condition=complete job/aps-migrate-app03-v1 --timeout=600s
+kubectl wait -n aps --for=condition=complete job/aps-migrate-app06-v1 --timeout=600s
 kubectl rollout status deployment/api-alagamento -n aps --timeout=300s
 kubectl rollout status deployment/api-qualidade-ar -n aps --timeout=300s
 kubectl rollout status deployment/api-transito -n aps --timeout=300s
@@ -266,11 +269,11 @@ O script constrói seis imagens do projeto, incluindo o cliente web. Elas precis
 
 | Componente | Imagem | Organização |
 |---|---|---|
-| Alagamento | `aps-alagamento:app03-v1` | Deployment + Service; 2–10 réplicas |
-| Qualidade do ar | `aps-qualidade-ar:app03-v1` | Deployment + Service; 2–10 réplicas |
-| Trânsito | `aps-transito:app03-v1` | Deployment + Service; 2–10 réplicas |
-| Migrations | `aps-migrate:app03-v1` | Job e initContainers de verificação |
-| Worker | `aps-worker:app03-v1` | Deployment + Service interno de health e consulta; uma réplica |
+| Alagamento | `aps-alagamento:app06-v1` | Deployment + Service; 2–10 réplicas |
+| Qualidade do ar | `aps-qualidade-ar:app06-v1` | Deployment + Service; 2–10 réplicas |
+| Trânsito | `aps-transito:app06-v1` | Deployment + Service; 2–10 réplicas |
+| Migrations | `aps-migrate:app06-v1` | Job e initContainers de verificação |
+| Worker | `aps-worker:app06-v1` | Deployment + Service interno de health e consulta; uma réplica |
 | Cliente web | `aps-cliente:app05-v1` | Deployment + Service, probes de processo/arquivos e caminho `/`; uma réplica |
 | PostgreSQL | `postgres:16.14-bookworm` | StatefulSet + Service + PVC de 1 GiB |
 | Redis | `redis:8.2.3-alpine` | Deployment + Service; uma réplica |
@@ -313,34 +316,37 @@ Os logs JSON de Traefik mostram o backend em `ServiceAddr`, permitindo associar 
 
 ## Executar com Docker Compose
 
-O Compose reúne **PostgreSQL, migrations, três APIs, cliente web, gateway Traefik e clientes curl de verificação**. Redis, RabbitMQ e worker estão na configuração Kubernetes; não são iniciados pelo Compose atual. As contas/schemas precisam ser provisionados antes das migrations. Configure os endereços externos de RabbitMQ/worker para essa pilha parcial; GET de alertas depende do worker. Completar a pilha é a APP-06.
+O Compose reúne **PostgreSQL, provisionamento, migrations, três APIs, Redis, RabbitMQ, worker, cliente web e gateway Traefik**. Todos se comunicam pelos nomes dos serviços. O [guia completo](docs/docker-compose.md) explica configuração, saúde, volumes e teste isolado.
 
-Antes da primeira configuração, siga [o provisionamento e o corte de dados](docs/isolamento-dados.md). Depois, copie `.env.example` para `.env` e configure as contas distintas. No PowerShell, use `Copy-Item .env.example .env`; no macOS/Linux, `cp .env.example .env`. Reutilize configurações existentes.
+Na primeira configuração, copie `.env.example` para `.env` e substitua os marcadores de senha, mantendo as URLs correspondentes. Preserve a configuração de um volume existente. Em banco vazio, o job `provisionar` prepara contas/schemas antes das migrations. Banco legado com tabelas em `public` exige antes [backup, migração e conferência](docs/isolamento-dados.md); a subida não copia dados automaticamente.
 
 ```sh
-docker compose up --build -d
+docker compose config --quiet
+docker compose up --build -d --wait --wait-timeout 240
 docker compose ps -a
-docker compose logs migrate client-alagamento client-qualidade-ar client-transito
+docker compose logs --tail=50 provisionar migrate
 ```
 
-O banco precisa estar saudável para executar migrations; as APIs aguardam sua conclusão. Clientes encerrados com código zero indicam que as verificações terminaram com sucesso.
+Os jobs devem encerrar com código zero; serviços contínuos devem estar saudáveis. Clientes curl opcionais usam o perfil `verificacao`.
 
-A conexão interna usa `db:5432`. No computador, o padrão é PostgreSQL em `localhost:5433`, APIs em 3001, 3002 e 3003 e cliente/gateway em 30090. Essas portas podem ser alteradas pelas variáveis do `.env.example`. O navegador consulta as APIs pelo gateway, não pelas portas diretas.
+O navegador acessa `http://localhost:30090/` e consulta `/alagamento`, `/qualidade-ar` e `/transito` na mesma origem. As portas diretas padrão são PostgreSQL 5433, APIs 3001/3002/3003, Redis 6380 e RabbitMQ 5673, publicadas somente em `127.0.0.1`. O worker é interno, em `worker-alertas:3004`. Portas do host são configuráveis em `.env.example`.
 
-Os Dockerfiles usam Node.js 22, build em múltiplos estágios, `npm ci`, geração do Prisma Client, compilação para `dist/`, remoção de dependências de desenvolvimento e usuário `node` no runtime. O contexto de build é a raiz do projeto. As tags próprias desta revisão são `app03-v1`; o build gera os quatro clients isolados e mantém o client legado somente para administração/testes históricos.
+Os Dockerfiles usam Node.js 22.23.5, múltiplos estágios, `npm ci`, geração dos clients Prisma, compilação para `dist/`, remoção de dependências de desenvolvimento no runtime das APIs/worker e usuário `node`. O contexto de build é a raiz. APIs, worker e migrador usam tags `app06-v1` no Compose; cliente usa `app05-v1`. Os manifestos Kubernetes foram alinhados às mesmas tags na APP-07; a implantação/corte no cluster existente continua sendo uma operação separada.
 
-`docker compose down` preserva o volume `aps-db-data`; removê-lo também apaga os dados desse ambiente. Consulte o [guia Docker](docs/project/docker.md).
+`docker compose down` preserva `aps-db-data` e `aps-fila-data`. Leituras, alertas e mensagens duráveis sobrevivem à recriação; Redis é reconstruível. O teste `npm run test:compose -- --suite --navegador` valida a pilha real em projeto, portas e volumes exclusivos, sem importar o `.env` real.
 
 ## Desenvolvimento local e simuladores
 
-Para rodar as APIs fora dos containers, configure a URL de cada serviço, `RABBITMQ_URL` e `ALERTAS_URL` conforme [isolamento de dados](docs/isolamento-dados.md). O comando db:migrate exige URLs administrativas na sessão, com roles já provisionados. Com o PostgreSQL do Compose:
+Para rodar as APIs fora dos containers, configure as URLs de cada serviço para `localhost`, `REDIS_URL`, `RABBITMQ_URL` e `ALERTAS_URL` conforme [isolamento de dados](docs/isolamento-dados.md). Prepare a configuração Compose do guia anterior. Na alternativa abaixo, somente banco/cache/fila ficam em Docker; APIs e worker serão iniciados no host. Não execute simultaneamente as APIs do Compose nas mesmas portas.
 
 ```sh
 npm ci
-docker compose up -d --wait db
-npm run db:migrate
+docker compose up -d --wait db cache fila
+docker compose run --rm migrate
 npm run build
 ```
+
+O job de migration aguarda o provisionamento; a mesma guarda de banco legado se aplica. O comando `npm run db:migrate` direto no host exige roles/schemas preparados e quatro URLs de migration exportadas na sessão.
 
 Inicie em terminais separados:
 
@@ -379,7 +385,10 @@ No PowerShell, defina `$env:API_URL` antes de executar Python. Para as demais AP
 | `MIGRATION_DATABASE_URL_*` | URLs de cada schema para `aps_migracao`; exigidas no deploy de migrations. |
 | `ADMIN_DATABASE_URL` | Administração explícita de roles, cópia e retorno; não usada pelos processos de runtime. |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Preparação do banco/Compose; Kubernetes usa ConfigMap e Secret. |
-| `DB_PORT`, `ALAGAMENTO_API_PORT`, `QUALIDADE_AR_API_PORT`, `TRANSITO_API_PORT` | Portas publicadas pelo Compose. |
+| `DB_PORT`, `ALAGAMENTO_API_PORT`, `QUALIDADE_AR_API_PORT`, `TRANSITO_API_PORT`, `REDIS_PORT`, `AMQP_PORT` | Portas publicadas no loopback pelo Compose. |
+| `COMPOSE_*_DATABASE_URL`, `COMPOSE_RABBITMQ_URL` | Conexões internas para `db:5432` e `fila:5672`. |
+| `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS` | Credenciais de inicialização de um volume novo do broker. |
+| `COMPOSE_LEGADO_MIGRADO` | Padrão 0; somente 1 após migração manual e conferência do legado. Não copia dados. |
 | `GATEWAY_PORT` | Entrada HTTP do cliente e APIs no Compose; padrão 30090. |
 | `PORT` | Porta do processo de cada API; os padrões são 3001, 3002 e 3003. |
 | `REDIS_URL` | Cache opcional das APIs; vazio desabilita. |
@@ -441,15 +450,17 @@ O [guia de preenchimento da ficha da Etapa 4](docs/project/ficha-etapa4-preenchi
 
 ### Experimentos da Etapa 5
 
-O [procedimento da Etapa 5](docs/experimentos-etapa5.md) prepara um segundo cluster kind de três nós, com dados próprios, preservando o Kubernetes atual. O runner mede escala manual 1/2/4/8, HPA em rampa, exclusão de pod, drenagem de worker, rolling update/undo e cache com/sem, registrando eventos e restaurando a configuração ao terminar. As imagens de demonstração diferem na identificação de versão, mantendo o contrato HTTP.
+A [campanha corrigida](docs/experimentos-corrigidos.md) prepara um laboratório kind independente: `aps-corrigida`, três nós, dados próprios e gateway `http://localhost:30082`. A preparação usa os quatro schemas/usuários e imagens atuais. O runner passa a incluir linha de base, escala manual 1/2/4/8, HPA, exclusão de pod/drenagem, rolling update/undo e cache, com três repetições por padrão e recuperação entre condições.
 
 ```sh
-python3 scripts/desempenho/preparar_etapa5.py
-python scripts/desempenho/experimentos.py
-python scripts/desempenho/analisar_etapa5.py evidencias/desempenho/etapa5-ID --publicar evidencias/etapa5/etapa5-ID
+# Procedimento futuro da APP-10, após piloto e declaração do protocolo:
+python scripts/desempenho/preparar_etapa5.py
+python scripts/desempenho/experimentos.py --repeticoes 3
 ```
 
-O laboratório responde em `http://localhost:30081` e usa kubeconfig exclusivo em `.local/etapa5/kubeconfig`, ignorado no Git. O analisador gera tabelas e gráficos, incluindo ganho medido versus ideal, tempos de recuperação e coexistência de versões. A evidência selecionada deve ser revisada e versionada pelo grupo; resultados ausentes não são substituídos por zero.
+O kubeconfig exclusivo fica em `.local/experimentos-corrigidos/kubeconfig`. A coleta registra hardware/versões, commit, imagens, recursos, seed e dataset, sem somar nós kind como máquinas físicas independentes. Substituição de repetição inválida exige motivo e preserva os brutos anteriores. A [análise APP-09](docs/analise-campanha.md) já consolida repetições/tentativas, confere compatibilidade, calcula mediana/faixa e percentis nas amostras brutas e exporta CSVs/PNG/PDF rastreáveis. Esses ensaios reais ainda não foram executados na revisão atual.
+
+O [procedimento anterior da Etapa 5](docs/experimentos-etapa5.md) e as campanhas abaixo são históricos; não validam a arquitetura corrigida.
 
 A [campanha validada de 13 e 14/11/2026](evidencias/etapa5/etapa5-validada-20261114T172648Z/README.md) reúne os cinco experimentos. Veja a [ficha preenchida](output/pdf/ficha-etapa5-preenchida.pdf) e o [resumo para o grupo](docs/project/status-etapa5.md). O HPA chegou a dez réplicas prontas; rolling update/undo tiveram zero falhas, e o ensaio sem preStop registrou 16. Os arquivos selecionados passaram na auditoria dos relógios e preservam sua origem; commit/envio continuam pendentes de revisão do grupo.
 
@@ -476,7 +487,13 @@ python -m unittest discover -s tests -p 'test_desempenho.py' -v
 | `npm run test:openapi` | Schemas, inventário de rotas e conformidade HTTP; PostgreSQL descartável com TEST_ADMIN_DATABASE_URL. |
 | `npm run test:cliente` | Caminhos, respostas, servidor estático e ligação dos manifestos. |
 | `npm run test:cliente:e2e` | Navegador real contra laboratório Docker/Traefik com APIs simuladas; veja docs/cliente-web.md. |
+| `npm run test:compose:config` | Estrutura do Compose e guardas de preparação do banco, sem conexão SQL. |
+| `npm run infra:validate` | Arquivos privados fora do índice, recursos, probes, imagens, Secrets referenciados e HPA nos YAMLs públicos. |
+| `npm run test:infra` | Guardas da auditoria e geração de Secrets com dados sintéticos, sem alterar arquivos locais reais. |
+| `npm run test:compose -- --suite --navegador` | Pilha completa real isolada, suíte com PostgreSQL/Redis/RabbitMQ e cliente no navegador. |
 | `npm run dev:cliente` | Servidor estático local na porta 8080; consultas exigem gateway. |
+| `npm run test:app09` | Análise com dados conhecidos: percentis, ganho pareado, metadados, exclusões, exportação e renderização simulada. |
+| `npm run test:app08` | HTTP local e snapshots simulados: metadados, versões, lacunas, repetições e substituição sem alterar cluster. |
 | `npm run test:isolamento` | Clientes HTTP/AMQP, migração, permissões e concorrência das outboxes. |
 | `npm test` | Build, tipos e suíte completa, com arquivos em sequência. |
 
