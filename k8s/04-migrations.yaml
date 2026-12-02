@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: aps-migrate-app03-v1
+  name: aps-migrate-app06-v1
   namespace: aps
 spec:
   backoffLimit: 6
@@ -15,7 +15,7 @@ spec:
       restartPolicy: OnFailure
       containers:
       - name: migrate
-        image: aps-migrate:app03-v1
+        image: aps-migrate:app06-v1
         imagePullPolicy: IfNotPresent
         command:
         - npm

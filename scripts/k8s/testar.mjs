@@ -78,12 +78,17 @@ try {
     await ready('aps-gateway')
     await ready('cache')
     await ready('worker-alertas')
+    await ready('cliente-web')
     const fila=await get('statefulset','fila');assert.equal(fila.status.readyReplicas,1)
     const filaPvc=await get('pvc','dados-fila-0');assert.equal(filaPvc.status.phase,'Bound')
     const bank=await get('pod','banco-0'); assert.ok(bank.status.containerStatuses.every(c=>c.ready))
     const pvc=await get('pvc','dados-banco-0'); assert.equal(pvc.status.phase,'Bound')
-    const job=await waitFor('Job de migrations',async()=>{const j=await get('job','aps-migrate-etapa3-v5');return j.status.succeeded===1 && j},180)
-    const ingress=await get('ingress','aps');assert.equal(ingress.spec.rules[0].http.paths.length,3)
+    const job=await waitFor('Job de migrations',async()=>{const j=await get('job','aps-migrate-app06-v1');return j.status.succeeded===1 && j},180)
+    const ingress=await get('ingress','aps')
+    const paths=ingress.spec.rules[0].http.paths
+    for(const [path,service] of [['/alagamento','api-alagamento'],['/qualidade-ar','api-qualidade-ar'],['/transito','api-transito'],['/','cliente-web']]) {
+      assert.equal(paths.find(p=>p.path===path)?.backend.service.name,service)
+    }
     const api=JSON.parse(await kube('get','apiservice','v1beta1.metrics.k8s.io','-o','json'))
     assert.ok(api.status.conditions.some(c=>c.type==='Available' && c.status==='True'))
     return {pvc:pvc.metadata.uid,job:'Completed',ingress:ingress.spec.ingressClassName}
