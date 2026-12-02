@@ -51,7 +51,7 @@ Administração exige variáveis na sessão, sem carregamento automático de arq
 - `MIGRATION_DB_PASSWORD` e as quatro senhas de runtime: iguais às fornecidas ao gerar as URLs dos serviços.
 - `MIGRATION_DATABASE_URL_ALAGAMENTO`, `MIGRATION_DATABASE_URL_QUALIDADE_AR`, `MIGRATION_DATABASE_URL_TRANSITO`, `MIGRATION_DATABASE_URL_ALERTAS`: usuário aps_migracao e schema correto.
 
-Senhas com caracteres reservados devem ser codificadas na URL. O gerador de Secrets usa `URL` para essa codificação. O Compose recebe URLs completas em variáveis COMPOSE_* para não interpolar senhas sem codificação. Completar a pilha Compose com fila/worker/gateway continua sendo APP-06.
+Senhas com caracteres reservados devem ser codificadas na URL. O gerador de Secrets usa `URL` para essa codificação. O Compose recebe URLs completas em variáveis COMPOSE_* para não interpolar senhas sem codificação. Cliente e gateway foram incluídos na APP-05; completar a pilha com Redis/fila/worker continua sendo APP-06.
 
 ## Procedimento de instalação e migração
 

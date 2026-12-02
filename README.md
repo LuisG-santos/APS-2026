@@ -15,6 +15,7 @@ São **três APIs independentes**, com **dez tipos de sensor**, conectadas ao me
 | [Kubernetes](docs/project/kubernetes.md) | Componentes, configurações, implantação e roteiro de apresentação. |
 | [Desempenho](docs/desempenho.md) | Carga POST/GET, linha de base por degraus, P50/P95/P99, distribuição por pod, recursos e gráficos. |
 | [OpenAPI e eventos](docs/openapi/README.md) | Contratos das três APIs e HTTP interno do worker, exemplos, Swagger local e importação no Postman. |
+| [Cliente web](docs/cliente-web.md) | Consulta dos três domínios pelo gateway, imagem, manifestos e laboratório isolado de navegador. |
 
 Roteiros técnicos: [Kubernetes](docs/kubernetes.md), [sensores](docs/sensores.md), [cache](docs/cache.md) e [fila e alertas](docs/alertas.md).
 
@@ -24,6 +25,7 @@ Roteiros técnicos: [Kubernetes](docs/kubernetes.md), [sensores](docs/sensores.m
 - Recebimento de uma medida por leitura, com validação do JSON, do sensor e do timestamp.
 - Consulta de sensores, leituras com sensor associado e alertas de cada domínio.
 - Arquitetura controller → service → repository, com contratos TypeScript e validação em execução.
+- Cliente web responsivo para consultar sensores, leituras e alertas pelo gateway, com estados de carregamento, vazio e erro.
 - Cache Redis de sensores, compartilhado entre réplicas, com expiração e invalidação.
 - Leitura e trabalho de alerta gravados na mesma transação; processamento posterior por RabbitMQ e worker.
 - Confirmações de envio e processamento, novas tentativas e proteção contra alertas duplicados.
@@ -36,6 +38,8 @@ Roteiros técnicos: [Kubernetes](docs/kubernetes.md), [sensores](docs/sensores.m
 
 ```mermaid
 flowchart LR
+    Navegador --> Gateway
+    Gateway -->|Página na raiz| ClienteWeb[Cliente web]
     Cliente[Postman ou sensores simulados] --> Gateway[Ingress / Traefik]
     Gateway --> APIs[Três APIs Express]
     APIs -->|Sensores, leituras e tarefas locais| Banco[PostgreSQL / schemas próprios]
@@ -85,6 +89,8 @@ docs/                      # Guias e evidências
 O fluxo é **rota → controller → service → repository → banco**. Os services recebem repositories por parâmetro, sem depender de Express nem executar consultas Prisma. O JSON chega como `unknown` e é validado antes do uso; datas são serializadas explicitamente nas respostas.
 
 ## APIs e rotas
+
+O cliente web fica na **raiz do gateway**, após implantação: Kubernetes `http://localhost:30080/` ou Compose `http://localhost:30090/`. As consultas usam a mesma origem com os prefixos abaixo. A implementação APP-05 foi validada em Docker/Traefik isolado com APIs simuladas; a atualização do cluster existente continua vinculada ao corte APP-03. Há uma [prévia isolada e instruções de teste](docs/cliente-web.md).
 
 | API | Porta padrão no Compose/local | Base pelo Ingress |
 |---|---:|---|
@@ -252,10 +258,11 @@ kubectl rollout status deployment/api-qualidade-ar -n aps --timeout=300s
 kubectl rollout status deployment/api-transito -n aps --timeout=300s
 kubectl rollout status statefulset/fila -n aps --timeout=300s
 kubectl rollout status deployment/worker-alertas -n aps --timeout=300s
+kubectl rollout status deployment/cliente-web -n aps --timeout=300s
 kubectl get pods,svc,ingress,hpa,pvc -n aps
 ```
 
-O script constrói cinco imagens do projeto. Elas precisam estar disponíveis aos nós; o ambiente de referência usa imagens locais. Outros provisionadores ou clusters podem exigir carregamento das imagens nos nós ou publicação em registry.
+O script constrói seis imagens do projeto, incluindo o cliente web. Elas precisam estar disponíveis aos nós; o ambiente de referência usa imagens locais. Outros provisionadores ou clusters podem exigir carregamento das imagens nos nós ou publicação em registry.
 
 | Componente | Imagem | Organização |
 |---|---|---|
@@ -264,6 +271,7 @@ O script constrói cinco imagens do projeto. Elas precisam estar disponíveis ao
 | Trânsito | `aps-transito:app03-v1` | Deployment + Service; 2–10 réplicas |
 | Migrations | `aps-migrate:app03-v1` | Job e initContainers de verificação |
 | Worker | `aps-worker:app03-v1` | Deployment + Service interno de health e consulta; uma réplica |
+| Cliente web | `aps-cliente:app05-v1` | Deployment + Service, probes de processo/arquivos e caminho `/`; uma réplica |
 | PostgreSQL | `postgres:16.14-bookworm` | StatefulSet + Service + PVC de 1 GiB |
 | Redis | `redis:8.2.3-alpine` | Deployment + Service; uma réplica |
 | RabbitMQ | `rabbitmq:4.3.0-alpine` | StatefulSet + Service + PVC de 1 GiB |
@@ -305,7 +313,7 @@ Os logs JSON de Traefik mostram o backend em `ServiceAddr`, permitindo associar 
 
 ## Executar com Docker Compose
 
-O Compose sobe **PostgreSQL, migrations, três APIs e clientes curl de verificação**. Redis, RabbitMQ e worker estão na configuração Kubernetes; não são iniciados pelo Compose atual. As contas/schemas precisam ser provisionados antes das migrations. Configure os endereços externos de RabbitMQ/worker para essa pilha parcial; GET de alertas depende do worker. Completar a pilha é a APP-06.
+O Compose reúne **PostgreSQL, migrations, três APIs, cliente web, gateway Traefik e clientes curl de verificação**. Redis, RabbitMQ e worker estão na configuração Kubernetes; não são iniciados pelo Compose atual. As contas/schemas precisam ser provisionados antes das migrations. Configure os endereços externos de RabbitMQ/worker para essa pilha parcial; GET de alertas depende do worker. Completar a pilha é a APP-06.
 
 Antes da primeira configuração, siga [o provisionamento e o corte de dados](docs/isolamento-dados.md). Depois, copie `.env.example` para `.env` e configure as contas distintas. No PowerShell, use `Copy-Item .env.example .env`; no macOS/Linux, `cp .env.example .env`. Reutilize configurações existentes.
 
@@ -317,7 +325,7 @@ docker compose logs migrate client-alagamento client-qualidade-ar client-transit
 
 O banco precisa estar saudável para executar migrations; as APIs aguardam sua conclusão. Clientes encerrados com código zero indicam que as verificações terminaram com sucesso.
 
-A conexão interna usa `db:5432`. No computador, o padrão é PostgreSQL em `localhost:5433` e APIs em 3001, 3002 e 3003. Essas portas podem ser alteradas pelas variáveis do `.env.example`.
+A conexão interna usa `db:5432`. No computador, o padrão é PostgreSQL em `localhost:5433`, APIs em 3001, 3002 e 3003 e cliente/gateway em 30090. Essas portas podem ser alteradas pelas variáveis do `.env.example`. O navegador consulta as APIs pelo gateway, não pelas portas diretas.
 
 Os Dockerfiles usam Node.js 22, build em múltiplos estágios, `npm ci`, geração do Prisma Client, compilação para `dist/`, remoção de dependências de desenvolvimento e usuário `node` no runtime. O contexto de build é a raiz do projeto. As tags próprias desta revisão são `app03-v1`; o build gera os quatro clients isolados e mantém o client legado somente para administração/testes históricos.
 
@@ -372,6 +380,7 @@ No PowerShell, defina `$env:API_URL` antes de executar Python. Para as demais AP
 | `ADMIN_DATABASE_URL` | Administração explícita de roles, cópia e retorno; não usada pelos processos de runtime. |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Preparação do banco/Compose; Kubernetes usa ConfigMap e Secret. |
 | `DB_PORT`, `ALAGAMENTO_API_PORT`, `QUALIDADE_AR_API_PORT`, `TRANSITO_API_PORT` | Portas publicadas pelo Compose. |
+| `GATEWAY_PORT` | Entrada HTTP do cliente e APIs no Compose; padrão 30090. |
 | `PORT` | Porta do processo de cada API; os padrões são 3001, 3002 e 3003. |
 | `REDIS_URL` | Cache opcional das APIs; vazio desabilita. |
 | `RABBITMQ_URL` | Conexão exigida pelos publicadores das APIs e pelo consumidor do worker. |
@@ -465,6 +474,9 @@ python -m unittest discover -s tests -p 'test_desempenho.py' -v
 | `npm run docs:validate` | Estrutura OpenAPI, referências, JSON Schema e exemplos, sem serviços externos. |
 | `npm run docs:serve` | Visualizador Swagger local na porta 3080. |
 | `npm run test:openapi` | Schemas, inventário de rotas e conformidade HTTP; PostgreSQL descartável com TEST_ADMIN_DATABASE_URL. |
+| `npm run test:cliente` | Caminhos, respostas, servidor estático e ligação dos manifestos. |
+| `npm run test:cliente:e2e` | Navegador real contra laboratório Docker/Traefik com APIs simuladas; veja docs/cliente-web.md. |
+| `npm run dev:cliente` | Servidor estático local na porta 8080; consultas exigem gateway. |
 | `npm run test:isolamento` | Clientes HTTP/AMQP, migração, permissões e concorrência das outboxes. |
 | `npm test` | Build, tipos e suíte completa, com arquivos em sequência. |
 
