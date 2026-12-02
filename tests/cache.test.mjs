@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Prisma } from '@prisma/client'
+import { Prisma as PrismaAlagamento } from '../dist/generated/prisma/alagamento/index.js'
+import { Prisma as PrismaQualidade } from '../dist/generated/prisma/qualidade-ar/index.js'
+import { Prisma as PrismaTransito } from '../dist/generated/prisma/transito/index.js'
 import { createCacheRedis, consultarSensoresComCache, semCache } from '../dist/shared/cache.js'
 import { serializeCreated } from '../dist/shared/serialization.js'
 import { createSensoresRepository as alagamento } from '../dist/api-alagamento-inundacao/repositories/sensores.repository.js'
@@ -19,9 +21,9 @@ function memoria() {
 }
 
 const dominios = [
-  { nome: 'alagamento', model: 'sensorAlagamento', repository: alagamento, tipo: 'NIVEL_CORREGO' },
-  { nome: 'qualidade-ar', model: 'sensorQualidadeAr', repository: qualidadeAr, tipo: 'MP25', estacao: 'centro' },
-  { nome: 'transito', model: 'sensorTransito', repository: transito, tipo: 'RADAR' }
+  { Prisma: PrismaAlagamento, nome: 'alagamento', model: 'sensorAlagamento', repository: alagamento, tipo: 'NIVEL_CORREGO' },
+  { Prisma: PrismaQualidade, nome: 'qualidade-ar', model: 'sensorQualidadeAr', repository: qualidadeAr, tipo: 'MP25', estacao: 'centro' },
+  { Prisma: PrismaTransito, nome: 'transito', model: 'sensorTransito', repository: transito, tipo: 'RADAR' }
 ]
 
 for (const dominio of dominios) {
@@ -54,7 +56,7 @@ for (const dominio of dominios) {
   test(`cache ${dominio.nome}: falha e duplicidade no cadastro preservam erro e cache`, async () => {
     const cache = memoria()
     await cache.salvar(`aps:${dominio.nome}:sensores:v1`, '[]', 15)
-    for (const error of [new Error('falha no banco'), new Prisma.PrismaClientKnownRequestError('duplicado', { code: 'P2002', clientVersion: '6.19.3' })]) {
+    for (const error of [new Error('falha no banco'), new dominio.Prisma.PrismaClientKnownRequestError('duplicado', { code: 'P2002', clientVersion: '6.19.3' })]) {
       const repository = dominio.repository({ [dominio.model]: { create: async () => { throw error } } }, cache)
       await assert.rejects(repository.criar({ nome: 'duplicado', tipo: dominio.tipo }),
         error.code === 'P2002' ? e => e.codigo === 'NOME_DUPLICADO' : e => e === error)

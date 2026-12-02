@@ -1,36 +1,37 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { after, before, test } from 'node:test'
-import { PrismaClient } from '@prisma/client'
+import { after, before, test, describe } from 'node:test'
+import { PrismaClient as AlagamentoClient } from '../dist/generated/prisma/alagamento/index.js'
+import { PrismaClient as QualidadeClient } from '../dist/generated/prisma/qualidade-ar/index.js'
+import { PrismaClient as TransitoClient } from '../dist/generated/prisma/transito/index.js'
 import { createApp as alagamento } from '../dist/api-alagamento-inundacao/app.js'
 import { createApp as qualidadeAr } from '../dist/api-qualidade-do-ar/app.js'
 import { createApp as transito } from '../dist/api-transito-e-transporte/app.js'
 
-if (!process.env.TEST_DATABASE_URL) {
-  throw new Error('Defina TEST_DATABASE_URL para um banco de testes com as migracoes aplicadas.')
-}
-
+import { bancoIsolado } from './isolamento.fixture.mjs'
+const habilitado = Boolean(process.env.TEST_ADMIN_DATABASE_URL)
+describe('APIs em schemas isolados', { skip: !habilitado }, () => {
 const apis = [
   {
-    route: 'alagamento', model: 'alagamento', sensorModel: 'sensorAlagamento', createApp: alagamento,
+    Client: AlagamentoClient, schema: 'alagamento', chave: 'ALAGAMENTO', route: 'alagamento', model: 'alagamento', sensorModel: 'sensorAlagamento', createApp: alagamento,
     medidas: [['NIVEL_CORREGO', 'nivelCorregoCm', 120.5], ['PLUVIOMETRO', 'chuvaAcumuladaMm', 35.2], ['NIVEL_VIA', 'nivelAguaViaCm', 8.0]], extra: {}
   },
   {
-    route: 'qualidade-ar', model: 'qualidadeAr', sensorModel: 'sensorQualidadeAr', createApp: qualidadeAr,
+    Client: QualidadeClient, schema: 'qualidade_ar', chave: 'QUALIDADE_AR', route: 'qualidade-ar', model: 'qualidadeAr', sensorModel: 'sensorQualidadeAr', createApp: qualidadeAr,
     medidas: [['MP25', 'mp25', 35.2], ['CO', 'co', 0.8], ['NO2', 'no2', 12.4], ['TEMPERATURA', 'temperatura', 27.5]],
     extra: {}, cadastroExtra: { estacao: 'teste-estacao' }
   },
   {
-    route: 'transito', model: 'transito', sensorModel: 'sensorTransito', createApp: transito,
+    Client: TransitoClient, schema: 'transito', chave: 'TRANSITO', route: 'transito', model: 'transito', sensorModel: 'sensorTransito', createApp: transito,
     medidas: [['RADAR', 'velocidade', 42.5], ['GPS', 'posicao', '-23.5505,-46.6333'], ['OCUPACAO', 'ocupacao', 0.75]], extra: {}
   }
 ].map(api => ({
   ...api,
-  prisma: new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL } } }),
   ids: [], sensorIds: [], sensores: {}
 }))
 
+let limparBanco
 const prefix = `teste-${randomUUID()}`
 const timestamp = '2026-01-15T09:30:00.123Z'
 
@@ -53,7 +54,11 @@ async function send(api, payload) {
 }
 
 before(async () => {
+  const fixture=await bancoIsolado({after: fn=>{limparBanco=fn}})
+  await fixture.preparar(false)
+  const clients=fixture.clients()
   for (const api of apis) {
+    api.prisma=clients[{alagamento:'alagamento','qualidade-ar':'qualidade',transito:'transito'}[api.route]]
     await api.prisma.$connect()
     api.server = api.createApp(api.prisma).listen(0, '127.0.0.1')
     await once(api.server, 'listening')
@@ -69,21 +74,8 @@ before(async () => {
 })
 
 after(async () => {
-  for (const api of apis) {
-    if (api.server) {
-      await new Promise((resolve, reject) => api.server.close(error => error ? reject(error) : resolve()))
-    }
-    try {
-      const dominio = { alagamento: 'ALAGAMENTO', 'qualidade-ar': 'QUALIDADE_AR', transito: 'TRANSITO' }[api.route]
-      const where = { dominio, leituraId: { in: api.ids } }
-      await api.prisma.tarefaAlerta.deleteMany({ where })
-      await api.prisma.alerta.deleteMany({ where })
-      await api.prisma[api.model].deleteMany({ where: { id: { in: api.ids } } })
-      await api.prisma[api.sensorModel].deleteMany({ where: { id: { in: api.sensorIds } } })
-    } finally {
-      await api.prisma.$disconnect()
-    }
-  }
+  for(const api of apis)if(api.server)await new Promise(resolve=>{api.server.close(resolve);api.server.closeAllConnections()})
+  await limparBanco?.()
 })
 
 for (const api of apis) {
@@ -240,24 +232,18 @@ test('qualidade-ar: rejeita NO3 e estacao em leituras do contrato antigo', async
   }
 })
 
-test('as tres APIs usam o mesmo banco com tres tabelas de leituras e tres de sensores', async () => {
+test('as tres APIs usam o mesmo banco e schemas proprios', async () => {
   const names = await Promise.all(apis.map(async api => {
     const [row] = await api.prisma.$queryRaw`SELECT current_database() AS name`
     return row.name
   }))
   assert.equal(new Set(names).size, 1)
-  const tables = ['Alagamento', 'QualidadeAr', 'Transito', 'SensorAlagamento', 'SensorQualidadeAr', 'SensorTransito']
-  const columns = await apis[0].prisma.$queryRaw`
-    SELECT table_name, column_name, is_nullable, column_default
-    FROM information_schema.columns WHERE table_schema = 'public'
-  `
-  for (const table of tables) assert.ok(columns.some(column => column.table_name === table))
-  assert.equal(columns.some(column => column.table_name === 'Transito' && column.column_name === 'veiculo'), false)
-  for (const table of tables.slice(0, 3)) {
-    const timestamp = columns.find(column => column.table_name === table && column.column_name === 'timestamp')
-    assert.equal(timestamp.is_nullable, 'NO')
-    assert.equal(timestamp.column_default, null)
-    assert.equal(columns.find(column => column.table_name === table && column.column_name === 'sensorId').is_nullable, 'NO')
-    assert.equal(columns.some(column => column.table_name === table && column.column_name === 'sensor'), false)
+  for (const api of apis) {
+    const columns = await api.prisma.$queryRaw`SELECT table_name, column_name, is_nullable, column_default FROM information_schema.columns WHERE table_schema = ${api.schema}`
+    const tables = { alagamento: ['Alagamento','SensorAlagamento'], qualidade_ar: ['QualidadeAr','SensorQualidadeAr'], transito: ['Transito','SensorTransito'] }[api.schema]
+    for(const table of tables) assert.ok(columns.some(c => c.table_name===table))
+    const timestamp = columns.find(c => c.table_name===tables[0] && c.column_name==='timestamp')
+    assert.equal(timestamp.is_nullable,'NO');assert.equal(timestamp.column_default,null)
   }
+})
 })

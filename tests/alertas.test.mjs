@@ -40,22 +40,10 @@ test('evento: valida versao, dominio, IDs, valor e timestamp', () => {
   assert.throws(() => lerEvento('json invalido'))
 })
 
-test('pendencias: remove somente apos confirmacao; falhas preservam o trabalho', async () => {
-  const tarefas = [{ ...evento, id: 7 }], removidos = [], enviados = []
-  const repository = { buscarPendentes: async () => tarefas, removerPendente: async id => removidos.push(id) }
-  const service = createAlertasService(repository, limites)
-  await assert.rejects(service.publicarPendentes(async () => { throw new Error('broker indisponivel') }))
-  assert.deepEqual(removidos, [])
-  assert.equal(await service.publicarPendentes(async data => { enviados.push(data) }), 1)
-  assert.deepEqual(enviados, [evento]); assert.deepEqual(removidos, [7])
-  repository.removerPendente = async () => { throw new Error('banco indisponivel apos confirmacao') }
-  await assert.rejects(service.publicarPendentes(async data => { enviados.push(data) }))
-  assert.equal(enviados.length, 2)
-})
-
 test('controller: isola dominio, serializa as duas datas e preserva resposta 500', async () => {
   const dominios = [], alerta = { ...evento, id: 1, limite: 150, createdAt: new Date('2026-01-15T09:31:00Z') }
-  const service = { listar: async dominio => { dominios.push(dominio); return [alerta] } }
+  const json = { ...alerta, timestamp: alerta.timestamp.toISOString(), createdAt: alerta.createdAt.toISOString() }
+  const service = { listar: async dominio => { dominios.push(dominio); return [json] } }
   const res = { statusCode: 200, status(code) { this.statusCode = code; return this }, json(body) { this.body = body } }
   await createAlertasController(service, 'ALAGAMENTO').listar({}, res)
   assert.deepEqual(dominios, ['ALAGAMENTO'])

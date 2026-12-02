@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Prisma } from '@prisma/client'
+import { Prisma } from '../dist/generated/prisma/alagamento/index.js'
 import { ErroAlagamento } from '../dist/api-alagamento-inundacao/errors.js'
 import { createLeiturasService } from '../dist/api-alagamento-inundacao/services/leituras.service.js'
 import { createSensoresService } from '../dist/api-alagamento-inundacao/services/sensores.service.js'
