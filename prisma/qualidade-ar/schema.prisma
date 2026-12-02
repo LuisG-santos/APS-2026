@@ -1,0 +1,65 @@
+generator client {
+  provider = "prisma-client-js"
+  output = "../../generated/prisma/qualidade-ar"
+}
+
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+  schemas = ["qualidade_ar"]
+}
+
+enum TipoSensorQualidadeAr {
+  MP25
+  CO
+  NO2
+  TEMPERATURA
+  @@schema("qualidade_ar")
+}
+
+model SensorQualidadeAr {
+  id        Int                   @id @default(autoincrement())
+  nome      String                @unique
+  tipo      TipoSensorQualidadeAr
+  estacao   String
+  leituras  QualidadeAr[]
+  createdAt DateTime              @default(now())
+  @@schema("qualidade_ar")
+}
+
+model QualidadeAr {
+  id          Int               @id @default(autoincrement())
+  sensorId    Int
+  sensor      SensorQualidadeAr @relation(fields: [sensorId], references: [id], onDelete: Restrict)
+  timestamp   DateTime
+  mp25        Float?
+  co          Float?
+  no2         Float?
+  temperatura Float?
+  createdAt   DateTime          @default(now())
+
+  @@index([sensorId, timestamp])
+  @@schema("qualidade_ar")
+}
+
+enum DominioAlerta {
+  ALAGAMENTO
+  QUALIDADE_AR
+  TRANSITO
+  @@schema("qualidade_ar")
+}
+
+model TarefaAlerta {
+  publicacaoToken String?
+  publicacaoAte DateTime? @db.Timestamptz(3)
+  id        Int           @id @default(autoincrement())
+  dominio   DominioAlerta
+  leituraId Int
+  sensorId  Int
+  valor     Float
+  timestamp DateTime
+  createdAt DateTime      @default(now())
+
+  @@unique([dominio, leituraId])
+  @@schema("qualidade_ar")
+}
