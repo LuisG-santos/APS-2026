@@ -1,5 +1,7 @@
 # Fila de mensagens e alertas
 
+> **Revisão APP-03:** este texto descrevia o fluxo anterior. O publicador agora pertence a cada API, o worker não lê outboxes de outros serviços e GETs usam HTTP interno. O guia atual é [isolamento de dados e alertas](isolamento-dados.md). Não aplicar os comandos antigos de implantação como roteiro de migração.
+
 O RabbitMQ separa o recebimento das leituras do processamento dos alertas. As APIs continuam respondendo 201 depois de salvar a leitura. Um worker separado verifica regras simples, salva os alertas e permite consulta pelo Ingress.
 
 ```mermaid

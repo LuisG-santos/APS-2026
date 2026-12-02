@@ -1,0 +1,1276 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "API de Alagamento e inundação",
+    "version": "1.0.0",
+    "description": "Contrato do comportamento atual, sem autenticação. Enviar JSON em UTF-8. Cadastro único por nome normalizado; leitura com uma medida compatível com o tipo cadastrado. Números devem ser finitos; faixas físicas não são impostas. Campos extras desconhecidos nos corpos são ignorados, exceto os campos explicitamente proibidos. Não há paginação nem filtros nos GETs de sensores, leituras ou alertas; parâmetros adicionais nesses GETs são ignorados. Nomes repetidos retornam 409; não há idempotência de POST de leitura. Falha/timeout do POST não deve ser repetido automaticamente, pois a gravação pode ter ocorrido. Headers X-Pod e X-Versao identificam a instância que respondeu."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:30080/alagamento",
+      "description": "Ingress Kubernetes; prefixo removido pelo Traefik."
+    },
+    {
+      "url": "http://localhost:3001",
+      "description": "API direta no host, sem prefixo do gateway."
+    }
+  ],
+  "tags": [
+    {
+      "name": "Saúde"
+    },
+    {
+      "name": "Sensores"
+    },
+    {
+      "name": "Leituras"
+    },
+    {
+      "name": "Alertas"
+    }
+  ],
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "liveness",
+        "tags": [
+          "Saúde"
+        ],
+        "summary": "Verificar atividade do processo",
+        "description": "Não consulta banco, cache, fila ou outro serviço.",
+        "responses": {
+          "200": {
+            "description": "Processo ativo.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Live"
+                },
+                "examples": {
+                  "ativo": {
+                    "value": {
+                      "status": "ok"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "readiness",
+        "tags": [
+          "Saúde"
+        ],
+        "summary": "Verificar prontidão",
+        "description": "Executa SELECT 1 no banco do próprio serviço a cada chamada. Redis, RabbitMQ e HTTP do worker não são requisitos desta prontidão.",
+        "responses": {
+          "200": {
+            "description": "Dependências de prontidão disponíveis.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                },
+                "examples": {
+                  "pronto": {
+                    "value": {
+                      "status": "ready"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependência de prontidão indisponível.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unavailable"
+                },
+                "examples": {
+                  "indisponivel": {
+                    "value": {
+                      "status": "unavailable"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/send/sensor": {
+      "post": {
+        "operationId": "cadastrarSensor",
+        "tags": [
+          "Sensores"
+        ],
+        "summary": "Cadastrar um sensor",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SensorEntrada"
+              },
+              "examples": {
+                "NIVEL_CORREGO": {
+                  "value": {
+                    "nome": "demo-alagamento-nivel_corrego",
+                    "tipo": "NIVEL_CORREGO"
+                  }
+                },
+                "PLUVIOMETRO": {
+                  "value": {
+                    "nome": "demo-alagamento-pluviometro",
+                    "tipo": "PLUVIOMETRO"
+                  }
+                },
+                "NIVEL_VIA": {
+                  "value": {
+                    "nome": "demo-alagamento-nivel_via",
+                    "tipo": "NIVEL_VIA"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Sensor cadastrado; nome e estação normalizados com trim.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sensor"
+                },
+                "examples": {
+                  "NIVEL_CORREGO": {
+                    "value": {
+                      "id": 1,
+                      "nome": "demo-alagamento-nivel_corrego",
+                      "tipo": "NIVEL_CORREGO",
+                      "createdAt": "2026-12-02T12:00:01.000Z"
+                    }
+                  },
+                  "PLUVIOMETRO": {
+                    "value": {
+                      "id": 2,
+                      "nome": "demo-alagamento-pluviometro",
+                      "tipo": "PLUVIOMETRO",
+                      "createdAt": "2026-12-02T12:00:01.000Z"
+                    }
+                  },
+                  "NIVEL_VIA": {
+                    "value": {
+                      "id": 3,
+                      "nome": "demo-alagamento-nivel_via",
+                      "tipo": "NIVEL_VIA",
+                      "createdAt": "2026-12-02T12:00:01.000Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "nome e tipo sao obrigatorios; tipo deve ser NIVEL_CORREGO, PLUVIOMETRO ou NIVEL_VIA JSON malformado e valores primitivos rejeitados pelo parser podem retornar HTML do Express.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "erro": {
+                    "value": {
+                      "error": "nome e tipo sao obrigatorios; tipo deve ser NIVEL_CORREGO, PLUVIOMETRO ou NIVEL_VIA"
+                    }
+                  }
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "<!DOCTYPE html><html><body><pre>Bad Request</pre></body></html>"
+              }
+            }
+          },
+          "409": {
+            "description": "ja existe um sensor com esse nome",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "erro": {
+                    "value": {
+                      "error": "ja existe um sensor com esse nome"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "erro ao cadastrar o sensor",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "erro": {
+                    "value": {
+                      "error": "erro ao cadastrar o sensor"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Corpo maior que o limite padrão de 100 kb do parser JSON do Express; resposta HTML.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/get/sensores": {
+      "get": {
+        "operationId": "listarSensores",
+        "tags": [
+          "Sensores"
+        ],
+        "summary": "Listar sensores",
+        "description": "Lista completa sem ordenação garantida, paginação ou filtros. Cache Redis opcional por domínio com TTL de 15 s; cadastro invalida a chave. Falha de cache permite consulta ao banco.",
+        "responses": {
+          "200": {
+            "description": "Sensores encontrados; [] se não houver registros.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Sensor"
+                  }
+                },
+                "examples": {
+                  "sensores": {
+                    "value": [
+                      {
+                        "id": 1,
+                        "nome": "demo-alagamento-nivel_corrego",
+                        "tipo": "NIVEL_CORREGO",
+                        "createdAt": "2026-12-02T12:00:01.000Z"
+                      },
+                      {
+                        "id": 2,
+                        "nome": "demo-alagamento-pluviometro",
+                        "tipo": "PLUVIOMETRO",
+                        "createdAt": "2026-12-02T12:00:01.000Z"
+                      },
+                      {
+                        "id": 3,
+                        "nome": "demo-alagamento-nivel_via",
+                        "tipo": "NIVEL_VIA",
+                        "createdAt": "2026-12-02T12:00:01.000Z"
+                      }
+                    ]
+                  },
+                  "vazio": {
+                    "value": []
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "erro ao consultar os sensores",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "erro": {
+                    "value": {
+                      "error": "erro ao consultar os sensores"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/send/alagamento": {
+      "post": {
+        "operationId": "registrarLeitura",
+        "tags": [
+          "Leituras"
+        ],
+        "summary": "Registrar uma leitura",
+        "description": "Tipos/campos: NIVEL_CORREGO → nivelCorregoCm, PLUVIOMETRO → chuvaAcumuladaMm, NIVEL_VIA → nivelAguaViaCm. Campos de outro tipo reconhecido, medidas misturadas ou timestamps inválidos retornam 400. Broker ou worker fora não impedem 201 após commit local.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeituraEntrada"
+              },
+              "examples": {
+                "NIVEL_CORREGO": {
+                  "value": {
+                    "sensorId": 1,
+                    "timestamp": "2026-12-02T12:00:00.123Z",
+                    "nivelCorregoCm": 180
+                  }
+                },
+                "PLUVIOMETRO": {
+                  "value": {
+                    "sensorId": 2,
+                    "timestamp": "2026-12-02T12:00:00.123Z",
+                    "chuvaAcumuladaMm": 12.5
+                  }
+                },
+                "NIVEL_VIA": {
+                  "value": {
+                    "sensorId": 3,
+                    "timestamp": "2026-12-02T12:00:00.123Z",
+                    "nivelAguaViaCm": 8
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Leitura gravada. Para tipos com alerta, tarefa local gravada na mesma transação; publicação/processamento posteriores. Não garante existência imediata de alerta.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Leitura"
+                },
+                "examples": {
+                  "NIVEL_CORREGO": {
+                    "value": {
+                      "id": 101,
+                      "sensorId": 1,
+                      "timestamp": "2026-12-02T12:00:00.123Z",
+                      "nivelCorregoCm": 180,
+                      "createdAt": "2026-12-02T12:00:01.000Z",
+                      "sensor": {
+                        "id": 1,
+                        "nome": "demo-alagamento-nivel_corrego",
+                        "tipo": "NIVEL_CORREGO",
+                        "createdAt": "2026-12-02T12:00:01.000Z"
+                      },
+                      "chuvaAcumuladaMm": null,
+                      "nivelAguaViaCm": null
+                    }
+                  },
+                  "PLUVIOMETRO": {
+                    "value": {
+                      "id": 102,
+                      "sensorId": 2,
+                      "timestamp": "2026-12-02T12:00:00.123Z",
+                      "chuvaAcumuladaMm": 12.5,
+                      "createdAt": "2026-12-02T12:00:01.000Z",
+                      "sensor": {
+                        "id": 2,
+                        "nome": "demo-alagamento-pluviometro",
+                        "tipo": "PLUVIOMETRO",
+                        "createdAt": "2026-12-02T12:00:01.000Z"
+                      },
+                      "nivelCorregoCm": null,
+                      "nivelAguaViaCm": null
+                    }
+                  },
+                  "NIVEL_VIA": {
+                    "value": {
+                      "id": 103,
+                      "sensorId": 3,
+                      "timestamp": "2026-12-02T12:00:00.123Z",
+                      "nivelAguaViaCm": 8,
+                      "createdAt": "2026-12-02T12:00:01.000Z",
+                      "sensor": {
+                        "id": 3,
+                        "nome": "demo-alagamento-nivel_via",
+                        "tipo": "NIVEL_VIA",
+                        "createdAt": "2026-12-02T12:00:01.000Z"
+                      },
+                      "nivelCorregoCm": null,
+                      "chuvaAcumuladaMm": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "envie sensorId inteiro positivo, timestamp e uma unica medida com o tipo correto JSON malformado e valores primitivos rejeitados pelo parser podem retornar HTML do Express.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "erro": {
+                    "value": {
+                      "error": "envie sensorId inteiro positivo, timestamp e uma unica medida com o tipo correto"
+                    }
+                  },
+                  "timestamp": {
+                    "value": {
+                      "error": "timestamp deve ser uma data ISO 8601 valida com fuso horario"
+                    }
+                  },
+                  "medida": {
+                    "value": {
+                      "error": "medida incompativel com o sensor NIVEL_CORREGO"
+                    }
+                  }
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "<!DOCTYPE html><html><body><pre>Bad Request</pre></body></html>"
+              }
+            }
+          },
+          "404": {
+            "description": "sensor nao encontrado",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "erro": {
+                    "value": {
+                      "error": "sensor nao encontrado"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "erro ao salvar a leitura",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "erro": {
+                    "value": {
+                      "error": "erro ao salvar a leitura"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Corpo maior que o limite padrão de 100 kb do parser JSON do Express; resposta HTML.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/get/alagamento": {
+      "get": {
+        "operationId": "listarLeituras",
+        "tags": [
+          "Leituras"
+        ],
+        "summary": "Consultar leituras salvas",
+        "description": "Histórico completo com sensor associado, sem ordem garantida, paginação ou filtros. Medidas não utilizadas aparecem como null.",
+        "responses": {
+          "200": {
+            "description": "Leituras salvas; [] se não houver registros.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Leitura"
+                  }
+                },
+                "examples": {
+                  "leituras": {
+                    "value": [
+                      {
+                        "id": 101,
+                        "sensorId": 1,
+                        "timestamp": "2026-12-02T12:00:00.123Z",
+                        "nivelCorregoCm": 180,
+                        "createdAt": "2026-12-02T12:00:01.000Z",
+                        "sensor": {
+                          "id": 1,
+                          "nome": "demo-alagamento-nivel_corrego",
+                          "tipo": "NIVEL_CORREGO",
+                          "createdAt": "2026-12-02T12:00:01.000Z"
+                        },
+                        "chuvaAcumuladaMm": null,
+                        "nivelAguaViaCm": null
+                      },
+                      {
+                        "id": 102,
+                        "sensorId": 2,
+                        "timestamp": "2026-12-02T12:00:00.123Z",
+                        "chuvaAcumuladaMm": 12.5,
+                        "createdAt": "2026-12-02T12:00:01.000Z",
+                        "sensor": {
+                          "id": 2,
+                          "nome": "demo-alagamento-pluviometro",
+                          "tipo": "PLUVIOMETRO",
+                          "createdAt": "2026-12-02T12:00:01.000Z"
+                        },
+                        "nivelCorregoCm": null,
+                        "nivelAguaViaCm": null
+                      },
+                      {
+                        "id": 103,
+                        "sensorId": 3,
+                        "timestamp": "2026-12-02T12:00:00.123Z",
+                        "nivelAguaViaCm": 8,
+                        "createdAt": "2026-12-02T12:00:01.000Z",
+                        "sensor": {
+                          "id": 3,
+                          "nome": "demo-alagamento-nivel_via",
+                          "tipo": "NIVEL_VIA",
+                          "createdAt": "2026-12-02T12:00:01.000Z"
+                        },
+                        "nivelCorregoCm": null,
+                        "chuvaAcumuladaMm": null
+                      }
+                    ]
+                  },
+                  "vazio": {
+                    "value": []
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "erro ao consultar as leituras",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "erro": {
+                    "value": {
+                      "error": "erro ao consultar as leituras"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/get/alertas": {
+      "get": {
+        "operationId": "listarAlertas",
+        "tags": [
+          "Alertas"
+        ],
+        "summary": "Consultar alertas do próprio domínio",
+        "description": "Domínio fixo ALAGAMENTO. Consulta HTTP interna ao worker com timeout de 3 s e validação de resposta; sem acesso SQL aos alertas. Lista ordenada por timestamp e ID decrescentes. Sem filtros/paginação. Processamento assíncrono: pode haver atraso após POST. Falha de HTTP/timeout/resposta inválida retorna 500, não [].",
+        "responses": {
+          "200": {
+            "description": "Alertas do domínio; [] se nenhum foi gerado.",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Alerta"
+                  }
+                },
+                "examples": {
+                  "alertas": {
+                    "value": [
+                      {
+                        "id": 1,
+                        "dominio": "ALAGAMENTO",
+                        "leituraId": 101,
+                        "sensorId": 1,
+                        "valor": 180,
+                        "limite": 150,
+                        "timestamp": "2026-12-02T12:00:00.123Z",
+                        "createdAt": "2026-12-02T12:00:01.000Z"
+                      }
+                    ]
+                  },
+                  "vazio": {
+                    "value": []
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "erro ao consultar os alertas",
+            "headers": {
+              "X-Pod": {
+                "$ref": "#/components/headers/X-Pod"
+              },
+              "X-Versao": {
+                "$ref": "#/components/headers/X-Versao"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "erro": {
+                    "value": {
+                      "error": "erro ao consultar os alertas"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "headers": {
+      "X-Pod": {
+        "description": "Instância que respondeu: POD_NAME ou hostname do processo.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "api-alagamento-7b6d7c8f9-abcde",
+        "required": true
+      },
+      "X-Versao": {
+        "description": "APP_VERSION do processo ou nao-informada. No GET público de alertas identifica a API que respondeu, não o worker.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "app03-v1",
+        "required": true
+      }
+    },
+    "schemas": {
+      "Id": {
+        "type": "integer",
+        "format": "int32",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "Timestamp": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$",
+        "description": "Data ISO com T e fuso Z ou ±hh:mm; segundos obrigatórios e fração opcional de 1 a 3 dígitos. Calendário válido. Respostas serializam o instante em UTC com milissegundos."
+      },
+      "Erro": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Live": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Ready": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Unavailable": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "unavailable"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SensorEntrada": {
+        "type": "object",
+        "required": [
+          "nome",
+          "tipo"
+        ],
+        "properties": {
+          "nome": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Texto contendo ao menos um caractere não branco. Nome e estação são normalizados com trim."
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "NIVEL_CORREGO",
+              "PLUVIOMETRO",
+              "NIVEL_VIA"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "Sensor": {
+        "type": "object",
+        "required": [
+          "id",
+          "nome",
+          "tipo",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "nome": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Texto contendo ao menos um caractere não branco. Nome e estação são normalizados com trim."
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "NIVEL_CORREGO",
+              "PLUVIOMETRO",
+              "NIVEL_VIA"
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Alerta": {
+        "type": "object",
+        "required": [
+          "id",
+          "dominio",
+          "leituraId",
+          "sensorId",
+          "valor",
+          "limite",
+          "timestamp",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "dominio": {
+            "type": "string",
+            "enum": [
+              "ALAGAMENTO"
+            ]
+          },
+          "leituraId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "sensorId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "valor": {
+            "type": "number",
+            "description": "Valor da leitura, na unidade do domínio."
+          },
+          "limite": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Limite efetivamente usado no processamento; pode ser diferente do limite atual."
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LeituraEntrada": {
+        "type": "object",
+        "required": [
+          "sensorId",
+          "timestamp"
+        ],
+        "properties": {
+          "sensorId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "nivelCorregoCm": {
+            "type": "number",
+            "description": "Nível do córrego em cm, relativo à referência fixa do ponto."
+          },
+          "chuvaAcumuladaMm": {
+            "type": "number",
+            "description": "Chuva acumulada nos últimos 60 minutos, em mm."
+          },
+          "nivelAguaViaCm": {
+            "type": "number",
+            "description": "Nível da água na via em cm, relativo à referência fixa do ponto."
+          }
+        },
+        "additionalProperties": true,
+        "description": "Exatamente uma das medidas reconhecidas, correspondente ao tipo do sensorId cadastrado. Não enviar null nas medidas não usadas; omiti-las. O schema valida o formato, enquanto a compatibilidade com o cadastro é verificada pelo service.",
+        "oneOf": [
+          {
+            "required": [
+              "nivelCorregoCm"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "chuvaAcumuladaMm"
+                  ]
+                },
+                {
+                  "required": [
+                    "nivelAguaViaCm"
+                  ]
+                }
+              ]
+            },
+            "title": "NIVEL_CORREGO"
+          },
+          {
+            "required": [
+              "chuvaAcumuladaMm"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "nivelCorregoCm"
+                  ]
+                },
+                {
+                  "required": [
+                    "nivelAguaViaCm"
+                  ]
+                }
+              ]
+            },
+            "title": "PLUVIOMETRO"
+          },
+          {
+            "required": [
+              "nivelAguaViaCm"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "nivelCorregoCm"
+                  ]
+                },
+                {
+                  "required": [
+                    "chuvaAcumuladaMm"
+                  ]
+                }
+              ]
+            },
+            "title": "NIVEL_VIA"
+          }
+        ]
+      },
+      "Leitura": {
+        "type": "object",
+        "required": [
+          "id",
+          "sensorId",
+          "timestamp",
+          "createdAt",
+          "sensor",
+          "nivelCorregoCm",
+          "chuvaAcumuladaMm",
+          "nivelAguaViaCm"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "sensorId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "sensor": {
+            "$ref": "#/components/schemas/Sensor"
+          },
+          "nivelCorregoCm": {
+            "type": "number",
+            "description": "Nível do córrego em cm, relativo à referência fixa do ponto.",
+            "nullable": true
+          },
+          "chuvaAcumuladaMm": {
+            "type": "number",
+            "description": "Chuva acumulada nos últimos 60 minutos, em mm.",
+            "nullable": true
+          },
+          "nivelAguaViaCm": {
+            "type": "number",
+            "description": "Nível da água na via em cm, relativo à referência fixa do ponto.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Uma medida preenchida; demais medidas presentes com null. sensorId corresponde ao objeto sensor. timestamp é o instante do sensor, em UTC; createdAt é a gravação no banco.",
+        "oneOf": [
+          {
+            "properties": {
+              "nivelCorregoCm": {
+                "type": "number",
+                "description": "Nível do córrego em cm, relativo à referência fixa do ponto."
+              },
+              "chuvaAcumuladaMm": {
+                "type": "number",
+                "description": "Chuva acumulada nos últimos 60 minutos, em mm.",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              },
+              "nivelAguaViaCm": {
+                "type": "number",
+                "description": "Nível da água na via em cm, relativo à referência fixa do ponto.",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              },
+              "sensor": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Sensor"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "NIVEL_CORREGO"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "title": "NIVEL_CORREGO"
+          },
+          {
+            "properties": {
+              "nivelCorregoCm": {
+                "type": "number",
+                "description": "Nível do córrego em cm, relativo à referência fixa do ponto.",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              },
+              "chuvaAcumuladaMm": {
+                "type": "number",
+                "description": "Chuva acumulada nos últimos 60 minutos, em mm."
+              },
+              "nivelAguaViaCm": {
+                "type": "number",
+                "description": "Nível da água na via em cm, relativo à referência fixa do ponto.",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              },
+              "sensor": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Sensor"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "PLUVIOMETRO"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "title": "PLUVIOMETRO"
+          },
+          {
+            "properties": {
+              "nivelCorregoCm": {
+                "type": "number",
+                "description": "Nível do córrego em cm, relativo à referência fixa do ponto.",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              },
+              "chuvaAcumuladaMm": {
+                "type": "number",
+                "description": "Chuva acumulada nos últimos 60 minutos, em mm.",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              },
+              "nivelAguaViaCm": {
+                "type": "number",
+                "description": "Nível da água na via em cm, relativo à referência fixa do ponto."
+              },
+              "sensor": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Sensor"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "NIVEL_VIA"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "title": "NIVEL_VIA"
+          }
+        ]
+      }
+    }
+  }
+}

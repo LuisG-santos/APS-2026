@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contratos das APIs ambientais — APS 2026</title>
+  <link rel="stylesheet" href="/swagger-ui.css">
+  <style>
+    body { margin: 0; }
+    .aviso { max-width: 1400px; margin: 0 auto; padding: 18px 24px; font: 16px/1.5 Arial, sans-serif; }
+    .aviso h1 { font-size: 22px; margin: 0 0 8px; }
+    .aviso p { margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <div class="aviso">
+    <h1>Contratos das APIs ambientais</h1>
+    <p>Selecione uma API na barra abaixo. Este visualizador consulta somente os arquivos locais de documentação.</p>
+    <p>Para enviar requisições, importe a especificação no Postman e escolha a URL do Ingress ou da API direta. Os exemplos usam IDs ilustrativos: cadastre o sensor e substitua sensorId pelo ID retornado.</p>
+    <p>O HTTP do worker é interno. <a href="/evento-alerta-v1.schema.json">JSON Schema do evento RabbitMQ v1</a>.</p>
+  </div>
+  <div id="swagger-ui"></div>
+  <script src="/swagger-ui-bundle.js"></script>
+  <script src="/swagger-ui-standalone-preset.js"></script>
+  <script>
+    window.ui = SwaggerUIBundle({
+      dom_id: '#swagger-ui',
+      urls: [
+        { name: 'Alagamento e inundação', url: '/alagamento.openapi.json' },
+        { name: 'Qualidade do ar', url: '/qualidade-ar.openapi.json' },
+        { name: 'Trânsito e transporte', url: '/transito.openapi.json' },
+        { name: 'Worker de alertas — interno', url: '/worker-alertas.openapi.json' }
+      ],
+      deepLinking: true,
+      presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
+      layout: 'StandaloneLayout',
+      supportedSubmitMethods: [],
+      validatorUrl: null
+    });
+  </script>
+</body>
+</html>
