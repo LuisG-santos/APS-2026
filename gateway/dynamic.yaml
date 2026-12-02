@@ -1,0 +1,46 @@
+http:
+  routers:
+    alagamento:
+      entryPoints: [web]
+      rule: 'Path(`/alagamento`) || PathPrefix(`/alagamento/`)'
+      priority: 100
+      middlewares: [remover-prefixo-api]
+      service: alagamento
+    qualidade-ar:
+      entryPoints: [web]
+      rule: 'Path(`/qualidade-ar`) || PathPrefix(`/qualidade-ar/`)'
+      priority: 100
+      middlewares: [remover-prefixo-api]
+      service: qualidade-ar
+    transito:
+      entryPoints: [web]
+      rule: 'Path(`/transito`) || PathPrefix(`/transito/`)'
+      priority: 100
+      middlewares: [remover-prefixo-api]
+      service: transito
+    cliente:
+      entryPoints: [web]
+      rule: 'PathPrefix(`/`)'
+      priority: 1
+      service: cliente
+  middlewares:
+    remover-prefixo-api:
+      stripPrefix:
+        prefixes: [/alagamento, /qualidade-ar, /transito]
+  services:
+    alagamento:
+      loadBalancer:
+        servers:
+          - url: 'http://api-alagamento:3001'
+    qualidade-ar:
+      loadBalancer:
+        servers:
+          - url: 'http://api-qualidade-ar:3002'
+    transito:
+      loadBalancer:
+        servers:
+          - url: 'http://api-transito:3003'
+    cliente:
+      loadBalancer:
+        servers:
+          - url: 'http://cliente-web:8080'

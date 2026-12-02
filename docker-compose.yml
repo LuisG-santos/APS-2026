@@ -13,6 +13,43 @@ x-api-defaults: &api-defaults
       condition: service_completed_successfully
 
 services:
+  cliente-web:
+    image: aps-cliente:app05-v1
+    build:
+      context: .
+      dockerfile: cliente-web/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: '8080'
+      APP_VERSION: app05-v1
+    read_only: true
+
+  gateway:
+    image: traefik:v3.7.15
+    restart: unless-stopped
+    user: '1000:1000'
+    command: ['--configFile=/etc/traefik/traefik.yaml']
+    ports:
+      - '${GATEWAY_PORT:-30090}:8080'
+    volumes:
+      - ./gateway/traefik.yaml:/etc/traefik/traefik.yaml:ro
+      - ./gateway/dynamic.yaml:/etc/traefik/dynamic.yaml:ro
+    read_only: true
+    depends_on:
+      cliente-web:
+        condition: service_healthy
+      api-alagamento:
+        condition: service_healthy
+      api-qualidade-ar:
+        condition: service_healthy
+      api-transito:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'traefik', 'healthcheck', '--configFile=/etc/traefik/traefik.yaml']
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
   db:
     image: postgres:16
     restart: unless-stopped

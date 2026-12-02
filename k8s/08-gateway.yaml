@@ -242,3 +242,10 @@ spec:
             name: api-transito
             port:
               number: 3003
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: cliente-web
+            port:
+              number: 8080

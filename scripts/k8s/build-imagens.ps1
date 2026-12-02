@@ -14,13 +14,14 @@ try {
         @{ Tag = 'aps-alagamento:app03-v1'; Dockerfile = 'api-alagamento-inundacao/Dockerfile'; Target = 'runtime' },
         @{ Tag = 'aps-qualidade-ar:app03-v1'; Dockerfile = 'api-qualidade-do-ar/Dockerfile'; Target = 'runtime' },
         @{ Tag = 'aps-transito:app03-v1'; Dockerfile = 'api-transito-e-transporte/Dockerfile'; Target = 'runtime' },
-        @{ Tag = 'aps-worker:app03-v1'; Dockerfile = 'api-alagamento-inundacao/Dockerfile'; Target = 'worker' }
+        @{ Tag = 'aps-worker:app03-v1'; Dockerfile = 'api-alagamento-inundacao/Dockerfile'; Target = 'worker' },
+        @{ Tag = 'aps-cliente:app05-v1'; Dockerfile = 'cliente-web/Dockerfile'; Target = 'runtime' }
     )
     foreach ($image in $images) {
         & docker build --file $image.Dockerfile --target $image.Target --tag $image.Tag .
         if ($LASTEXITCODE -ne 0) { throw "Falha ao construir $($image.Tag)." }
     }
-    Write-Output 'Imagens app03-v1 construidas. Provisionamento, migrations e transferencia dos dados devem seguir docs/isolamento-dados.md.'
+    Write-Output 'Imagens das APIs/worker app03-v1 e cliente app05-v1 construidas. Provisionamento, migrations e transferencia dos dados devem seguir docs/isolamento-dados.md.'
 } finally {
     Pop-Location
 }

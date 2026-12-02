@@ -1,0 +1,15 @@
+entryPoints:
+  web:
+    address: ':8080'
+  health:
+    address: ':9000'
+ping:
+  entryPoint: health
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yaml
+    watch: true
+accessLog:
+  format: json
+api:
+  dashboard: false
