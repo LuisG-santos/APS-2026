@@ -8,9 +8,21 @@ x-migration-environment: &migration-environment
 
 x-api-defaults: &api-defaults
   restart: unless-stopped
+  stop_grace_period: 20s
   depends_on:
     migrate:
       condition: service_completed_successfully
+    cache:
+      condition: service_healthy
+    fila:
+      condition: service_healthy
+    worker-alertas:
+      condition: service_healthy
+
+x-api-environment: &api-environment
+  REDIS_URL: redis://cache:6379
+  RABBITMQ_URL: ${COMPOSE_RABBITMQ_URL:?Configure COMPOSE_RABBITMQ_URL}
+  ALERTAS_URL: http://worker-alertas:3004
 
 services:
   cliente-web:
@@ -30,7 +42,7 @@ services:
     user: '1000:1000'
     command: ['--configFile=/etc/traefik/traefik.yaml']
     ports:
-      - '${GATEWAY_PORT:-30090}:8080'
+      - '127.0.0.1:${GATEWAY_PORT:-30090}:8080'
     volumes:
       - ./gateway/traefik.yaml:/etc/traefik/traefik.yaml:ro
       - ./gateway/dynamic.yaml:/etc/traefik/dynamic.yaml:ro
@@ -51,14 +63,14 @@ services:
       retries: 3
 
   db:
-    image: postgres:16
+    image: postgres:16.14-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Configure POSTGRES_USER no .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD no .env}
       POSTGRES_DB: ${POSTGRES_DB:?Configure POSTGRES_DB no .env}
     ports:
-      - "${DB_PORT:-5433}:5432"
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
     volumes:
       - aps-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -67,8 +79,35 @@ services:
       timeout: 5s
       retries: 10
 
+  provisionar:
+    image: aps-migrate:app06-v1
+    build:
+      context: .
+      dockerfile: api-alagamento-inundacao/Dockerfile
+      target: migrate
+    command: [node, scripts/banco/preparar-compose.mjs]
+    environment:
+      <<: *migration-environment
+      POSTGRES_USER: ${POSTGRES_USER:?Configure POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?Configure POSTGRES_DB}
+      MIGRATION_DB_PASSWORD: ${MIGRATION_DB_PASSWORD:?Configure MIGRATION_DB_PASSWORD}
+      ALAGAMENTO_DB_PASSWORD: ${ALAGAMENTO_DB_PASSWORD:?Configure ALAGAMENTO_DB_PASSWORD}
+      QUALIDADE_AR_DB_PASSWORD: ${QUALIDADE_AR_DB_PASSWORD:?Configure QUALIDADE_AR_DB_PASSWORD}
+      TRANSITO_DB_PASSWORD: ${TRANSITO_DB_PASSWORD:?Configure TRANSITO_DB_PASSWORD}
+      ALERTAS_DB_PASSWORD: ${ALERTAS_DB_PASSWORD:?Configure ALERTAS_DB_PASSWORD}
+      RUNTIME_DATABASE_URL_ALAGAMENTO: ${COMPOSE_ALAGAMENTO_DATABASE_URL:?Configure COMPOSE_ALAGAMENTO_DATABASE_URL}
+      RUNTIME_DATABASE_URL_QUALIDADE_AR: ${COMPOSE_QUALIDADE_AR_DATABASE_URL:?Configure COMPOSE_QUALIDADE_AR_DATABASE_URL}
+      RUNTIME_DATABASE_URL_TRANSITO: ${COMPOSE_TRANSITO_DATABASE_URL:?Configure COMPOSE_TRANSITO_DATABASE_URL}
+      RUNTIME_DATABASE_URL_ALERTAS: ${COMPOSE_ALERTAS_DATABASE_URL:?Configure COMPOSE_ALERTAS_DATABASE_URL}
+      COMPOSE_LEGADO_MIGRADO: ${COMPOSE_LEGADO_MIGRADO:-0}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: 'no'
+
   migrate:
-    image: aps-migrate:app03-v1
+    image: aps-migrate:app06-v1
     build:
       context: .
       dockerfile: api-alagamento-inundacao/Dockerfile
@@ -76,23 +115,23 @@ services:
     environment: *migration-environment
     command: ["npm", "run", "db:migrate"]
     depends_on:
-      db:
-        condition: service_healthy
+      provisionar:
+        condition: service_completed_successfully
     restart: "no"
 
   api-alagamento:
     <<: *api-defaults
-    image: aps-alagamento:app03-v1
+    image: aps-alagamento:app06-v1
     build:
       context: .
       dockerfile: api-alagamento-inundacao/Dockerfile
     environment:
+      <<: *api-environment
       DATABASE_URL: ${COMPOSE_ALAGAMENTO_DATABASE_URL:?Configure COMPOSE_ALAGAMENTO_DATABASE_URL}
-      RABBITMQ_URL: ${COMPOSE_RABBITMQ_URL:?Configure COMPOSE_RABBITMQ_URL}
-      ALERTAS_URL: ${COMPOSE_ALERTAS_URL:?Configure COMPOSE_ALERTAS_URL}
+      APP_VERSION: app06-v1
       PORT: "3001"
     ports:
-      - "${ALAGAMENTO_API_PORT:-3001}:3001"
+      - "127.0.0.1:${ALAGAMENTO_API_PORT:-3001}:3001"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3001/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 5s
@@ -101,17 +140,17 @@ services:
 
   api-qualidade-ar:
     <<: *api-defaults
-    image: aps-qualidade-ar:app03-v1
+    image: aps-qualidade-ar:app06-v1
     build:
       context: .
       dockerfile: api-qualidade-do-ar/Dockerfile
     environment:
+      <<: *api-environment
       DATABASE_URL: ${COMPOSE_QUALIDADE_AR_DATABASE_URL:?Configure COMPOSE_QUALIDADE_AR_DATABASE_URL}
-      RABBITMQ_URL: ${COMPOSE_RABBITMQ_URL:?Configure COMPOSE_RABBITMQ_URL}
-      ALERTAS_URL: ${COMPOSE_ALERTAS_URL:?Configure COMPOSE_ALERTAS_URL}
+      APP_VERSION: app06-v1
       PORT: "3002"
     ports:
-      - "${QUALIDADE_AR_API_PORT:-3002}:3002"
+      - "127.0.0.1:${QUALIDADE_AR_API_PORT:-3002}:3002"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3002/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 5s
@@ -120,24 +159,88 @@ services:
 
   api-transito:
     <<: *api-defaults
-    image: aps-transito:app03-v1
+    image: aps-transito:app06-v1
     build:
       context: .
       dockerfile: api-transito-e-transporte/Dockerfile
     environment:
+      <<: *api-environment
       DATABASE_URL: ${COMPOSE_TRANSITO_DATABASE_URL:?Configure COMPOSE_TRANSITO_DATABASE_URL}
-      RABBITMQ_URL: ${COMPOSE_RABBITMQ_URL:?Configure COMPOSE_RABBITMQ_URL}
-      ALERTAS_URL: ${COMPOSE_ALERTAS_URL:?Configure COMPOSE_ALERTAS_URL}
+      APP_VERSION: app06-v1
       PORT: "3003"
     ports:
-      - "${TRANSITO_API_PORT:-3003}:3003"
+      - "127.0.0.1:${TRANSITO_API_PORT:-3003}:3003"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3003/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  cache:
+    image: redis:8.2.3-alpine
+    user: '999:999'
+    restart: unless-stopped
+    command: [redis-server, --save, '', --appendonly, 'no', --maxmemory, 64mb, --maxmemory-policy, allkeys-lru, --protected-mode, 'no']
+    ports:
+      - '127.0.0.1:${REDIS_PORT:-6380}:6379'
+    tmpfs: ['/data:uid=999,gid=999,mode=1777']
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  fila:
+    image: rabbitmq:4.3.0-alpine
+    user: '100:101'
+    hostname: fila
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?Configure RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?Configure RABBITMQ_DEFAULT_PASS}
+      RABBITMQ_NODENAME: rabbit@fila
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: '+S 2:2 -rabbit vm_memory_high_watermark {absolute,268435456} disk_free_limit 104857600'
+    ports:
+      - '127.0.0.1:${AMQP_PORT:-5673}:5672'
+    volumes:
+      - aps-fila-data:/var/lib/rabbitmq
+    healthcheck:
+      test: [CMD-SHELL, 'rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_local_alarms']
+      interval: 5s
+      timeout: 10s
+      start_period: 30s
+      retries: 20
+
+  worker-alertas:
+    image: aps-worker:app06-v1
+    build:
+      context: .
+      dockerfile: api-alagamento-inundacao/Dockerfile
+      target: worker
+    restart: unless-stopped
+    stop_grace_period: 20s
+    environment:
+      DATABASE_URL: ${COMPOSE_ALERTAS_DATABASE_URL:?Configure COMPOSE_ALERTAS_DATABASE_URL}
+      RABBITMQ_URL: ${COMPOSE_RABBITMQ_URL:?Configure COMPOSE_RABBITMQ_URL}
+      WORKER_PORT: '3004'
+      APP_VERSION: app06-v1
+      ALERTA_NIVEL_CORREGO_CM: ${ALERTA_NIVEL_CORREGO_CM:-150}
+      ALERTA_MP25: ${ALERTA_MP25:-35}
+      ALERTA_OCUPACAO: ${ALERTA_OCUPACAO:-0.80}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      fila:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3004/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
   client-alagamento:
+    profiles: [verificacao]
     image: curlimages/curl:8.12.1
     depends_on:
       api-alagamento:
@@ -150,6 +253,7 @@ services:
         curl --fail --silent http://api-alagamento:3001/get/alagamento
 
   client-qualidade-ar:
+    profiles: [verificacao]
     image: curlimages/curl:8.12.1
     depends_on:
       api-qualidade-ar:
@@ -162,6 +266,7 @@ services:
         curl --fail --silent http://api-qualidade-ar:3002/get/qualidade-ar
 
   client-transito:
+    profiles: [verificacao]
     image: curlimages/curl:8.12.1
     depends_on:
       api-transito:
@@ -175,3 +280,4 @@ services:
 
 volumes:
   aps-db-data:
+  aps-fila-data:
