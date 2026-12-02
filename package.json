@@ -20,7 +20,7 @@
     "test:alagamento": "npm run build && npm run typecheck && node --test tests/alagamento.contracts.test.mjs tests/alagamento.services.test.mjs tests/alagamento.controllers.test.mjs tests/alagamento.migration.test.mjs",
     "test:qualidade-ar": "npm run build && npm run typecheck && node --test tests/qualidade-ar.contracts.test.mjs tests/qualidade-ar.services.test.mjs tests/qualidade-ar.controllers.test.mjs tests/qualidade-ar.migration.test.mjs tests/qualidade-ar.resumo.test.mjs tests/qualidade-ar.resumo.integration.test.mjs",
     "test:transito": "npm run build && npm run typecheck && node --test tests/transito.contracts.test.mjs tests/transito.services.test.mjs tests/transito.controllers.test.mjs",
-    "test": "npm run build && npm run typecheck && node --test --test-concurrency=1 tests/transito.contracts.test.mjs tests/transito.services.test.mjs tests/transito.controllers.test.mjs tests/api.test.mjs tests/alagamento.contracts.test.mjs tests/alagamento.services.test.mjs tests/alagamento.controllers.test.mjs tests/alagamento.migration.test.mjs tests/qualidade-ar.contracts.test.mjs tests/qualidade-ar.services.test.mjs tests/qualidade-ar.controllers.test.mjs tests/qualidade-ar.migration.test.mjs tests/cache.test.mjs tests/cache.redis.test.mjs tests/alertas.test.mjs tests/alertas.integration.test.mjs tests/alertas.migration.test.mjs tests/identificacao.test.mjs tests/qualidade-ar.resumo.test.mjs tests/qualidade-ar.resumo.integration.test.mjs tests/isolamento.test.mjs tests/isolamento.integration.test.mjs tests/openapi.test.mjs tests/openapi.integration.test.mjs",
+    "test": "npm run build && npm run typecheck && node --test --test-concurrency=1 tests/transito.contracts.test.mjs tests/transito.services.test.mjs tests/transito.controllers.test.mjs tests/api.test.mjs tests/alagamento.contracts.test.mjs tests/alagamento.services.test.mjs tests/alagamento.controllers.test.mjs tests/alagamento.migration.test.mjs tests/qualidade-ar.contracts.test.mjs tests/qualidade-ar.services.test.mjs tests/qualidade-ar.controllers.test.mjs tests/qualidade-ar.migration.test.mjs tests/cache.test.mjs tests/cache.redis.test.mjs tests/alertas.test.mjs tests/alertas.integration.test.mjs tests/alertas.migration.test.mjs tests/identificacao.test.mjs tests/qualidade-ar.resumo.test.mjs tests/qualidade-ar.resumo.integration.test.mjs tests/isolamento.test.mjs tests/isolamento.integration.test.mjs tests/openapi.test.mjs tests/openapi.integration.test.mjs tests/cliente.test.mjs",
     "test:cache": "npm run build && node --test tests/cache.test.mjs tests/cache.redis.test.mjs",
     "dev:worker": "tsx shared/alertas/index.ts",
     "start:worker": "node dist/shared/alertas/index.js",
@@ -34,7 +34,10 @@
     "db:reverter-legado": "node scripts/banco/isolamento.mjs reverter",
     "docs:validate": "node scripts/openapi/validar.mjs",
     "docs:serve": "node scripts/openapi/servir.mjs",
-    "test:openapi": "npm run build && npm run typecheck && npm run docs:validate && node --test --test-concurrency=1 tests/openapi.test.mjs tests/openapi.integration.test.mjs"
+    "test:openapi": "npm run build && npm run typecheck && npm run docs:validate && node --test --test-concurrency=1 tests/openapi.test.mjs tests/openapi.integration.test.mjs",
+    "dev:cliente": "node cliente-web/server.mjs",
+    "test:cliente": "node --test tests/cliente.test.mjs",
+    "test:cliente:e2e": "playwright test --config tests/cliente/playwright.config.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
@@ -45,11 +48,13 @@
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "^12.1.0",
+    "@playwright/test": "^1.65.2",
     "@types/amqplib": "0.10.8",
     "@types/express": "^5.0.6",
     "@types/node": "^26.4.1",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
+    "js-yaml": "^4.3.2",
     "prisma": "^6.19.3",
     "swagger-ui-dist": "^5.36.0",
     "tsx": "^4.19.2",

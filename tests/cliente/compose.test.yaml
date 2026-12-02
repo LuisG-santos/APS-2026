@@ -1,0 +1,48 @@
+# Laboratório descartável APP-05. Nenhum banco, Secret ou volume da aplicação.
+services:
+  cliente-web:
+    image: aps-cliente:app05-v1
+    build:
+      context: ../..
+      dockerfile: cliente-web/Dockerfile
+    environment:
+      APP_VERSION: app05-v1
+    read_only: true
+
+  mock-apis:
+    image: node:22-bookworm-slim
+    user: '1000:1000'
+    command: [node, /app/tests/cliente/mock-apis.mjs]
+    read_only: true
+    volumes:
+      - ./mock-apis.mjs:/app/tests/cliente/mock-apis.mjs:ro
+      - ../../docs/openapi:/app/docs/openapi:ro
+    networks:
+      default:
+        aliases: [api-alagamento, api-qualidade-ar, api-transito]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3001/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  gateway:
+    image: traefik:v3.7.15
+    user: '1000:1000'
+    command: ['--configFile=/etc/traefik/traefik.yaml']
+    read_only: true
+    ports:
+      - '127.0.0.1:39085:8080'
+    volumes:
+      - ../../gateway/traefik.yaml:/etc/traefik/traefik.yaml:ro
+      - ../../gateway/dynamic.yaml:/etc/traefik/dynamic.yaml:ro
+    depends_on:
+      cliente-web:
+        condition: service_healthy
+      mock-apis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'traefik', 'healthcheck', '--configFile=/etc/traefik/traefik.yaml']
+      interval: 2s
+      timeout: 3s
+      retries: 15
