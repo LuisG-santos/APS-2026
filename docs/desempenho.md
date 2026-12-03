@@ -1,5 +1,8 @@
 # Testes de carga e gráficos das APIs
 
+> **APP-09:** a [análise de campanha](analise-campanha.md) já consolida repetições/tentativas, percentis brutos, mediana/faixa, ganho pareado e exportação com hashes.
+
+> **APP-08:** o coletor também registra commit/hardware/imagens/dataset, aceita `--kubeconfig`, `--versao-esperada` e `--escopo-base selecionadas`. A campanha atual com repetições está no [guia corrigido](experimentos-corrigidos.md); referências de novembro permanecem históricas.
 O coletor envia POSTs de leituras ou GETs de consulta para uma API ou para as três simultaneamente pelo Ingress. Usa os mesmos dez tipos dos simuladores, mas cadastra sensores próprios uma única vez antes da medição. Os req.py continuam sendo os simuladores simples.
 
 O teste não altera Deployments, réplicas, schema ou credenciais. Nos perfis curto e progressivo o HPA pode reagir à carga. O perfil base exige HPA removido e uma réplica em cada uma das três APIs; verifica essa condição, mas não muda o cluster. Sensores e leituras criados permanecem no banco, identificados por um nome começando com carga- e o ID da execução; não há limpeza automática.

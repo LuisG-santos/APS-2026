@@ -1,5 +1,6 @@
 # Etapa 5 - experimentos de escalabilidade e resiliência
 
+> **Guia histórico de novembro.** Após a APP-08, os scripts de preparação/execução usam outro laboratório e formato de repetições. Para executar a aplicação corrigida, siga [campanha corrigida](experimentos-corrigidos.md). Os resultados e exemplos abaixo descrevem a arquitetura/condições anteriores; não os apresentar como validação da revisão atual.
 Esta etapa mede o comportamento sob mudanças no cluster. Cada experimento tem hipótese, procedimento, arquivos brutos, tabela, gráfico e análise. O gerador continua sendo o Python autoral da Etapa 4; não usamos Postman/Locust para substituir a medição.
 
 ## Laboratório separado
