@@ -55,6 +55,8 @@ def executar_repeticoes(args, interromper, executar_uma, recuperar):
                     inicio = m['inicio_monotonico_s']
                     metadata.update(inicio_carga_utc=m['inicio_carga_utc'], ambiente=m.get('ambiente',{}),
                                     kubernetes_inicial=m.get('kubernetes_inicial'), base_cluster_inicial=m.get('base_cluster_inicial'))
+                    metadata['proveniencia']=m.get('proveniencia',{})
+                    metadata['dataset']=m.get('dataset',{})
                     metadata['config'] = {**m['config'], 'repeticoes': args.repeticoes,
                                           'estabilidade_s': args.estabilidade, 'recuperacao_timeout_s': args.recuperacao_timeout,
                                           'cpu_recuperacao_max_m': args.cpu_recuperacao_max_m}

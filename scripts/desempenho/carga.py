@@ -16,12 +16,13 @@ import sys
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
 from graficos import ler_resultados, salvar_resumo, percentis
+from metadados import ambiente_host, dataset, conferir_continuidade
 
 
 APIS = {
@@ -54,7 +55,7 @@ HTTP_COLUNAS = ["api", "tipo_sensor", "etapa", "inicio_utc", "inicio_s", "fim_s"
                 "repeticao", "aquecimento", "valida_para_degrau"]
 K8S_COLUNAS = ["tempo_s", "api", "replicas_desejadas", "replicas_atuais",
                "replicas_prontas", "cpu_percentual", "erro", "hpa_presente", "hora_utc",
-               "cpu_limite", "memoria_limite"]
+               "cpu_limite", "memoria_limite", "imagem", "cpu_request", "memoria_request"]
 RECURSOS_COLUNAS = ["tempo_s", "hora_utc", "pod", "container", "cpu_m", "memoria_mib", "erro"]
 
 
@@ -219,16 +220,20 @@ def medir_leitura(cliente, api, sensor, etapa, origem, metodo="POST", rota=None,
     }
 
 
-def consultar_kubernetes(contexto, namespace, apis):
+def consultar_kubernetes(contexto, namespace, apis, kubeconfig=None):
     comando = ["kubectl", "--context", contexto, "--request-timeout=3s",
                "get", "deployment,hpa", "-n", namespace, "-o", "json"]
+    if kubeconfig:
+        comando[1:1] = ["--kubeconfig", str(kubeconfig)]
     try:
         resposta = subprocess.run(comando, capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired) as erro:
         raise RuntimeError("Consulta Kubernetes falhou: " + type(erro).__name__) from None
     if resposta.returncode:
         # Não grava stderr, kubeconfig nem o JSON completo de Deployments.
-        raise RuntimeError("kubectl falhou; confira contexto, namespace e permissões de leitura.")
+        prazo = any(t in (resposta.stderr or "").lower() for t in ("deadline exceeded", "timed out", "timeout"))
+        causa = "prazo excedido" if prazo else "contexto, namespace ou permissões de leitura"
+        raise RuntimeError("kubectl falhou (código {}): {}.".format(resposta.returncode, causa))
     try:
         objetos = json.loads(resposta.stdout)["items"]
         indice = {(obj["kind"], obj["metadata"]["name"]): obj for obj in objetos}
@@ -246,6 +251,7 @@ def consultar_kubernetes(contexto, namespace, apis):
             status = deployment.get("status", {})
             containers = deployment.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
             limites = containers[0].get("resources", {}).get("limits", {}) if containers else {}
+            requests = containers[0].get("resources", {}).get("requests", {}) if containers else {}
             cpu = next((
                 m.get("resource", {}).get("current", {}).get("averageUtilization", "")
                 for m in (hpa or {}).get("status", {}).get("currentMetrics", [])
@@ -256,6 +262,8 @@ def consultar_kubernetes(contexto, namespace, apis):
                 "replicas_prontas": status.get("readyReplicas", 0),
                 "cpu_percentual": cpu, "erro": "", "hpa_presente": hpa is not None,
                 "cpu_limite": limites.get("cpu", ""), "memoria_limite": limites.get("memory", ""),
+                "imagem": containers[0].get("image", "") if containers else "",
+                "cpu_request": requests.get("cpu", ""), "memoria_request": requests.get("memory", ""),
             })
         return linhas
     except (ValueError, KeyError, TypeError):
@@ -355,9 +363,11 @@ def inicio_etapa(etapas, etapa):
     return sum(e["duracao_s"] for e in etapas[:etapas.index(etapa)])
 
 
-def consultar_recursos(contexto, namespace):
+def consultar_recursos(contexto, namespace, kubeconfig=None):
     comando = ["kubectl", "--context", contexto, "--request-timeout=3s", "top", "pods",
                "-n", namespace, "--containers", "--no-headers"]
+    if kubeconfig:
+        comando[1:1] = ["--kubeconfig", str(kubeconfig)]
     resposta = subprocess.run(comando, capture_output=True, text=True, timeout=5)
     if resposta.returncode:
         raise RuntimeError("kubectl top indisponível; sem dados de CPU/memória.")
@@ -392,16 +402,30 @@ def verificar_base(linhas, apis_esperadas=None):
         raise RuntimeError("Linha de base exige 1 réplica desejada/atual/pronta por API e HPA ausente.")
 
 
-def consultar_ambiente(contexto, namespace):
-    resposta = subprocess.run(["kubectl", "--context", contexto, "--request-timeout=3s",
-                               "get", "nodes", "-o", "json"],
+def consultar_ambiente(contexto, namespace, kubeconfig=None):
+    comando = ["kubectl", "--context", contexto, "--request-timeout=3s", "get", "nodes", "-o", "json"]
+    if kubeconfig:
+        comando[1:1] = ["--kubeconfig", str(kubeconfig)]
+    resposta = subprocess.run(comando,
                               capture_output=True, text=True, timeout=5)
     if resposta.returncode:
         raise RuntimeError("Não foi possível consultar capacidade dos nós.")
     nodes = json.loads(resposta.stdout)["items"]
-    return {"quantidade_nos_observada": len(nodes), "nos": [
+    resultado = {"quantidade_nos_observada": len(nodes), "nos": [
         {"nome": n["metadata"]["name"], "capacidade": n.get("status", {}).get("capacity", {}),
-         "alocavel": n.get("status", {}).get("allocatable", {})} for n in nodes]}
+         "alocavel": n.get("status", {}).get("allocatable", {}),
+         "node_info": n.get("status", {}).get("nodeInfo", {})} for n in nodes]}
+    try:
+        cmd=["kubectl","--context",contexto,"--request-timeout=3s","get","pods","-n",namespace,"-o","json"]
+        if kubeconfig:cmd[1:1]=["--kubeconfig",str(kubeconfig)]
+        r=subprocess.run(cmd,capture_output=True,text=True,timeout=5)
+        if r.returncode:raise RuntimeError('Pods indisponiveis')
+        resultado['imagens_pods']=[{'pod':p['metadata']['name'],
+            'imagens':[{'container':c['name'],'imagem':c.get('image'),'id':c.get('imageID')} for c in p.get('status',{}).get('containerStatuses',[])]}
+            for p in json.loads(r.stdout)['items']]
+    except (RuntimeError,OSError,ValueError,KeyError,subprocess.TimeoutExpired):
+        resultado['lacuna_imagens_pods']=True
+    return resultado
 
 
 def salvar_json(caminho, dados):
@@ -414,18 +438,25 @@ def salvar_json(caminho, dados):
 def aguardar_recuperacao(args, interromper, consulta_k8s, consulta_recursos, repeticao, registrar):
     """Sem POSTs: saúde pelo Ingress e CPU baixa por um intervalo contínuo."""
     inicio = time.perf_counter()
+    inicio_utc = time.time()
+    apis = (list(APIS) if args.perfil == "base" and args.escopo_base == "todas" else
+            list(APIS) if args.api == "todas" else [args.api])
     estavel_desde = None
     assinatura_anterior = None
     cliente = ClienteHTTP(args.base_url, min(2,args.timeout))
-    necessarios = [v['deployment'] for v in APIS.values()] + ['aps-gateway','banco']
+    necessarios = [APIS[a]['deployment'] for a in apis] + ['aps-gateway','banco']
     try:
         while time.perf_counter()-inicio < args.recuperacao_timeout:
+            conferir_continuidade(inicio_utc,inicio)
             if interromper.is_set(): raise InterruptedError()
             saudavel = False;erro = '';cpu_max = ''
             try:
-                verificar_base(consulta_k8s(args.contexto,args.namespace,list(APIS)),APIS)
+                linhas=consulta_k8s(args.contexto,args.namespace,apis)
+                if args.perfil == "base": verificar_base(linhas,apis)
+                elif any(r["erro"] or r["replicas_prontas"] < 1 or r["replicas_prontas"] != r["replicas_desejadas"] for r in linhas) or len(linhas)!=len(apis):
+                    raise RuntimeError("Deployments ainda nao estaveis")
                 pods=[]
-                for api in APIS:
+                for api in apis:
                     status,corpo=cliente.enviar('GET','/'+api+'/health/ready')
                     resposta=json.loads(corpo)
                     if status!=200 or not isinstance(resposta,dict) or resposta.get('status')!='ready' or not cliente.cabecalhos.get('pod'):
@@ -441,7 +472,7 @@ def aguardar_recuperacao(args, interromper, consulta_k8s, consulta_recursos, rep
                 if any(not math.isfinite(v) or v<0 for v in cpus): raise RuntimeError('Métrica de CPU inválida')
                 if cpu_max>args.cpu_recuperacao_max_m:
                     raise RuntimeError('CPU ainda acima do limite de recuperação')
-                assinatura=tuple(pods)
+                assinatura=(tuple(pods) if args.perfil=="base" else tuple((r["api"],r["replicas_desejadas"],r["replicas_prontas"]) for r in linhas))
                 if assinatura!=assinatura_anterior:
                     estavel_desde=None;assinatura_anterior=assinatura
                 saudavel=True
@@ -464,12 +495,18 @@ def aguardar_recuperacao(args, interromper, consulta_k8s, consulta_recursos, rep
 def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, intervalo=5,
              consulta_recursos=consultar_recursos, consulta_ambiente=consultar_ambiente):
     interromper = interromper if interromper is not None else threading.Event()
+    if args.kubeconfig:
+        from functools import partial
+        if consulta_k8s is consultar_kubernetes: consulta_k8s=partial(consultar_kubernetes,kubeconfig=args.kubeconfig)
+        if consulta_recursos is consultar_recursos: consulta_recursos=partial(consultar_recursos,kubeconfig=args.kubeconfig)
+        if consulta_ambiente is consultar_ambiente: consulta_ambiente=partial(consultar_ambiente,kubeconfig=args.kubeconfig)
     if args.perfil=='base' and args.repeticoes>1:
         from repeticoes import executar_repeticoes
         return executar_repeticoes(args, interromper,
             lambda child: executar(child,interromper,consulta_k8s,intervalo,consulta_recursos,consulta_ambiente),
             lambda numero,registrar: aguardar_recuperacao(args,interromper,consulta_k8s,consulta_recursos,numero,registrar))
     apis = list(APIS) if args.api == "todas" else [args.api]
+    apis_base = list(APIS) if args.escopo_base == "todas" else apis
     etapas = etapas_perfil(args.perfil, args.duracao, args.concorrencia,
                           args.degraus, args.repeticoes, args.aquecimento,
                           args.rampa_inicio,args.rampa_fim,args.rampa_segundos,args.patamar,args.recuperacao)
@@ -477,7 +514,7 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
     pasta = Path(args.saida) if args.saida else Path("evidencias/desempenho") / run_id
     pasta.mkdir(parents=True, exist_ok=False)
     metadata = {
-        "versao": 2, "run_id": run_id, "status": "preparando", "inicio_utc": agora(),
+        "versao": 4, "run_id": run_id, "status": "preparando", "inicio_utc": agora(),
         "observado_s": 0, "etapas": etapas, "sensores": {},
         "comando": shlex.join([sys.executable, "scripts/desempenho/carga.py"] + args.argumentos),
         "ambiente": {"python": platform.python_version(), "sistema": platform.platform(),
@@ -489,9 +526,11 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
                    "contexto": args.contexto, "namespace": args.namespace,
                    "timeout_s": args.timeout, "intervalo_k8s_s": intervalo,
                    "metodo": args.metodo, "rota": args.rota, "semente": args.semente,
-                   "exigir_pod": args.exigir_pod,
+                   "exigir_pod": args.exigir_pod, "versoes_esperadas": args.versao_esperada,
+                   "kubeconfig": args.kubeconfig, "escopo_base": args.escopo_base,
                    "modelo": "Concorrência fixa por API em cada etapa; sem retries de POST."},
     }
+    metadata["proveniencia"] = ambiente_host()
     caminho_metadata = pasta / "execucao.json"
     salvar_json(caminho_metadata, metadata)
     cliente = ClienteHTTP(args.base_url, args.timeout)
@@ -502,6 +541,8 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
     contadores = {"sucesso": 0, "falha": 0, "lacunas": 0}
     recentes = []
     desvios_base = []
+    versoes_divergentes = []
+    relogio_invalido = []
     codigo = 1
     with (pasta / "http.csv").open("w", newline="", encoding="utf-8") as arquivo_http, \
             (pasta / "kubernetes.csv").open("w", newline="", encoding="utf-8") as arquivo_k8s, \
@@ -518,10 +559,10 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
                     any(r["erro"] or r["replicas_prontas"] < 1 for r in inicial)):
                 raise RuntimeError("APIs ausentes ou sem réplicas prontas no contexto informado.")
             if args.perfil == "base":
-                base_cluster = consulta_k8s(args.contexto, args.namespace, list(APIS))
-                if len(base_cluster) != len(APIS):
-                    raise RuntimeError("Linha de base exige consultar as três APIs.")
-                verificar_base(base_cluster, APIS)
+                base_cluster = consulta_k8s(args.contexto, args.namespace, apis_base)
+                if len(base_cluster) != len(apis_base):
+                    raise RuntimeError("Linha de base exige consultar todas as APIs do escopo.")
+                verificar_base(base_cluster, apis_base)
                 metadata["base_cluster_inicial"] = base_cluster
             metadata["kubernetes_inicial"] = inicial
             try:
@@ -536,6 +577,7 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
             sensores = (reutilizar_sensores(cliente,apis,args.reutilizar_sensores) if args.reutilizar_sensores else
                         preparar_sensores(cliente, apis, run_id, interromper, registrar, args.estacoes))
             registrar(sensores)
+            metadata["dataset"] = dataset(sensores,args.semente,args.metodo,{api:args.rota or "/"+api+("/send/"+api if args.metodo=="POST" else "/get/sensores") for api in apis})
 
             # Verifica a rota GET antes do cronômetro. Não mede cadastros nem readiness.
             if args.metodo == "GET":
@@ -549,6 +591,12 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
                     cliente.enviar("GET", "/" + api + "/health/live")
                     if not cliente.cabecalhos.get("pod"):
                         raise RuntimeError("API " + api + " não retorna X-Pod; atualize sua imagem.")
+
+            if args.versao_esperada:
+                for api in apis:
+                    cliente.enviar("GET", "/"+api+"/health/live")
+                    if cliente.cabecalhos.get("versao") not in args.versao_esperada:
+                        raise RuntimeError("Versao divergente antes da carga: "+api)
 
             def trabalhador(api, indice):
                 conexao = ClienteHTTP(args.base_url, args.timeout)
@@ -576,6 +624,10 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
                                      repeticao=etapa.get("repeticao", 1), aquecimento=int(aquecimento),
                                      valida_para_degrau=int(not aquecimento and float(linha["fim_s"]) <= limite))
                         with lock:
+                            if args.versao_esperada and ((linha['versao'] and linha['versao'] not in args.versao_esperada) or (linha['resultado']=='sucesso' and not linha['versao'])):
+                                versoes_divergentes.append({'api':api,'tempo_s':linha['fim_s'],'versao':linha['versao']})
+                                linha.update(resultado='falha',erro='versao_divergente')
+                                interromper.set()
                             http_writer.writerow(linha)
                             contadores[linha["resultado"]] += 1
                             recentes.append(linha)
@@ -588,14 +640,14 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
                     inicio_consulta = time.perf_counter()
                     try:
                         linhas = consulta_k8s(args.contexto, args.namespace,
-                                              list(APIS) if args.perfil == "base" else apis)
-                    except (RuntimeError, OSError) as erro:
+                                              apis_base if args.perfil == "base" else apis)
+                    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as erro:
                         linhas = [{"api": api, "erro": str(erro),
                                    **{k: "" for k in K8S_COLUNAS[2:] if k != "erro"}} for api in apis]
                     instante = time.perf_counter() - origem[0]
                     if args.perfil == "base":
                         try:
-                            verificar_base(linhas, APIS)
+                            verificar_base(linhas, apis_base)
                         except RuntimeError as erro:
                             desvios_base.append({"tempo_s": instante, "erro": str(erro)})
                             # Interrompe a base se HPA ou réplicas mudarem, sem alterar recursos.
@@ -653,12 +705,16 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
                 metadata["inicio_carga_utc"] = agora()
                 salvar_json(caminho_metadata, metadata)
                 origem[0] = time.perf_counter()
+                origem_utc = time.time()
                 metadata['inicio_monotonico_s']=origem[0]
                 # O orquestrador precisa sincronizar acoes enquanto a carga esta ativa.
                 salvar_json(caminho_metadata, metadata)
                 iniciar.set()
                 try:
                     while not all(f.done() for f in futuros):
+                        try: conferir_continuidade(origem_utc,origem[0])
+                        except RuntimeError as erro:
+                            relogio_invalido.append(str(erro));interromper.set()
                         for futuro in futuros:
                             if futuro.done() and futuro.exception() is not None:
                                 raise futuro.exception()
@@ -667,13 +723,20 @@ def executar(args, interromper=None, consulta_k8s=consultar_kubernetes, interval
                         futuro.result()
                 finally:
                     interrompido = interromper.is_set()
-                    metadata["fim_http_s"] = time.perf_counter() - origem[0]
                     if not all(f.done() for f in futuros): interromper.set()
+                    wait(futuros)
+                    try: conferir_continuidade(origem_utc,origem[0])
+                    except RuntimeError as erro: relogio_invalido.append(str(erro))
+                    metadata["fim_http_s"] = time.perf_counter() - origem[0]
                     terminar_coleta.set()
                     monitor.join()
                     monitor_progresso.join()
                     metadata["observado_s"] = time.perf_counter() - origem[0]
-            if desvios_base:
+            metadata['coleta'] = dict(contadores)
+            if relogio_invalido or versoes_divergentes:
+                metadata['status'],codigo='medicao_invalidada',1
+                metadata['invalidacoes']={'relogio':relogio_invalido,'versoes':versoes_divergentes}
+            elif desvios_base:
                 metadata["status"], codigo = "base_invalidada", 1
                 metadata["desvios_base"] = desvios_base
             elif interrompido:
@@ -735,6 +798,9 @@ def argumentos(argv=None):
     parser.add_argument("--base-url", default="http://localhost:30080")
     parser.add_argument("--contexto", default="docker-desktop")
     parser.add_argument("--namespace", default="aps")
+    parser.add_argument("--kubeconfig", help="Caminho explicito; nao altera o contexto global.")
+    parser.add_argument("--versao-esperada", action="append", default=[], help="X-Versao permitido; repetir para coexistencia de versoes no rolling update.")
+    parser.add_argument("--escopo-base", choices=["todas","selecionadas"], default="todas", help="APIs que devem ter uma replica e HPA ausente na linha de base.")
     parser.add_argument("--timeout", type=float, default=10, help="Timeout de conexão/leitura, em segundos.")
     parser.add_argument("--saida", help="Pasta nova; nunca sobrescreve uma execução.")
     args = parser.parse_args(argv)

@@ -1,0 +1,5 @@
+# Mesma API corrigida; somente o marcador HTTP difere.
+FROM aps-alagamento:app06-v1
+ARG VERSAO
+ENV APP_VERSION=${VERSAO}
+LABEL org.opencontainers.image.version=${VERSAO}
