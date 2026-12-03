@@ -71,15 +71,19 @@ spec:
           periodSeconds: 5
           failureThreshold: 36
         livenessProbe:
+          # Evita iniciar outra VM Erlang a cada probe sob quota de CPU.
+          # PID 1 e o processo do broker nesta imagem de versao fixa.
           exec:
-            command: [rabbitmq-diagnostics, -q, ping]
+            command: [sh, -ec, 'test "$(cat /proc/1/comm)" = beam.smp']
           periodSeconds: 30
-          timeoutSeconds: 10
+          timeoutSeconds: 3
         readinessProbe:
-          exec:
-            command: [sh, -ec, 'rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_local_alarms']
+          # Listener AMQP, como no RabbitMQ Kubernetes Operator.
+          # Nao equivale a verificar alarmes ou confirmar uma publicacao.
+          tcpSocket:
+            port: amqp
           periodSeconds: 15
-          timeoutSeconds: 10
+          timeoutSeconds: 3
         volumeMounts:
         - name: dados
           mountPath: /var/lib/rabbitmq
