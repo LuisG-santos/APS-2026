@@ -36,6 +36,7 @@ def leitura_valida(api, sensor, dados):
 class ServidorSimulado:
     def __init__(self, modo="normal"):
         self.modo = modo
+        self.versao = "teste"
         self.sensores = {api: {} for api in carga.APIS}
         self.recebidas = []
         self.lock = threading.Lock()
@@ -59,9 +60,10 @@ class ServidorSimulado:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(corpo)))
-                if estado.modo != "sem-pod":
+                gateway = estado.modo == "gateway" and "/send/" in self.path and not self.path.endswith("/send/sensor")
+                if estado.modo != "sem-pod" and not gateway:
                     self.send_header("X-Pod", "pod-simulado-1")
-                self.send_header("X-Versao", "teste")
+                if not gateway:self.send_header("X-Versao", estado.versao)
                 self.end_headers()
                 self.wfile.flush()
                 if atraso:
@@ -95,8 +97,8 @@ class ServidorSimulado:
                         sensor = estado.sensores[api][dados["sensorId"]]
                 if self.path.endswith("/send/sensor"):
                     self.responder(201, sensor)
-                elif estado.modo == "500":
-                    self.responder(500, {"erro": "simulado"})
+                elif estado.modo in ("500", "gateway"):
+                    self.responder(503 if estado.modo == "gateway" else 500, {"erro": "simulado"})
                 elif estado.modo == "invalido":
                     self.responder(201, {"id": 1})
                 elif estado.modo == "lento":

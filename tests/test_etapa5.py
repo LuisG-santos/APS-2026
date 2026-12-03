@@ -98,7 +98,7 @@ class Etapa5Test(unittest.TestCase):
         r=prep.adaptar(copy.deepcopy(d))
         self.assertEqual(d['spec']['template']['spec']['containers'][0]['image'],'base')
         self.assertEqual(r['spec']['template']['spec']['nodeSelector'],{'aps-papel':'api'})
-        self.assertEqual(r['spec']['template']['spec']['containers'][0]['image'],'aps-alagamento:etapa5-v0')
+        self.assertEqual(r['spec']['template']['spec']['containers'][0]['image'],'aps-alagamento:experimentos-v0')
         self.assertNotIn('APP_VERSION',[e['name'] for e in r['spec']['template']['spec']['containers'][0]['env']])
         d['metadata']['name']='banco';d['kind']='StatefulSet'
         self.assertEqual(prep.adaptar(d)['spec']['template']['spec']['nodeSelector'],{'aps-papel':'apoio'})
