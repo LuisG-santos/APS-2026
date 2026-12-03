@@ -20,6 +20,27 @@ def percentis(valores):
     return dict(zip(("p50_ms", "p95_ms", "p99_ms"), map(float, resultados)))
 
 
+def formatar_percentual(valor):
+    if valor is None:return '—'
+    # Nunca arredondar uma falha real para 0,00%.
+    texto=f'{valor:.6g}' if 0<abs(valor)<.01 else f'{valor:.2f}'
+    return texto.replace('.',',')
+
+
+def fim_envios(metadata):
+    t=0;fim=0
+    for e in metadata['etapas']:
+        t+=e['duracao_s']
+        if e['concorrencia_por_api']>0:fim=t
+    return fim
+
+
+def taxa_para_plot(janela,metadata,campo):
+    # Zero conclusoes no idle e factual no CSV, mas nao significa queda de capacidade.
+    if janela['inicio_s']>=fim_envios(metadata) and not janela['total']:return np.nan
+    return janela[campo]
+
+
 def estatisticas(registros, duracao):
     validas = [float(r["duracao_ms"]) for r in registros if r["resultado"] == "sucesso"]
     falhas = len(registros) - len(validas)
@@ -276,12 +297,12 @@ def salvar_analise(pasta, metadata, resumo):
              "Comando: `" + metadata.get("comando", "não registrado nesta versão") + "`", "",
              "Estado da execução: " + metadata["status"], "",
              "## Resultados por degrau", "",
-             "| API | Repetição | Trabalhadores | Medidos | OK/s | P50 ms | P95 ms | P99 ms | Erros % | CPU máxima m |",
-             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+             "| API | Repetição | Trabalhadores | Medidos | Falhas | OK/s | P50 ms | P95 ms | P99 ms | Erros % | CPU máxima m |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for d in resumo["degraus"]:
         def fmt(valor):
             return "—" if valor is None else str(round(valor, 2)) if isinstance(valor, float) else str(valor)
-        texto.append("| " + " | ".join(fmt(d[k]) for k in ("api", "repeticao", "trabalhadores", "total",
+        texto.append("| " + " | ".join((formatar_percentual(d[k]) if k=="erros_percentual" else fmt(d[k])) for k in ("api", "repeticao", "trabalhadores", "total", "falhas",
                      "sucessos_por_s", "p50_ms", "p95_ms", "p99_ms", "erros_percentual", "cpu_pod_max_m")) + " |")
     texto += ["", "## Conclusões a preencher com evidências", "",
               "- Ponto de saturação: não confirmado. Comparar P95, vazão e erros entre degraus e repetições.",
@@ -420,7 +441,7 @@ def gerar(pasta, janela=10.0):
                 ("sucessos_por_s", "Sucessos", "#2878b5"),
                 ("falhas_por_s", "Falhas", "#c44e52"),
             ]:
-                eixos[1].plot(x, [j[campo] for j in grupos], ".-", label=rotulo, color=cor)
+                eixos[1].plot(x, [taxa_para_plot(j,metadata,campo) for j in grupos], ".-", label=rotulo, color=cor)
             eixos[1].set_title("Requisições concluídas por segundo", fontsize=10)
             eixos[1].set_ylabel("Requisições/s")
             eixos[1].legend(loc="upper left", fontsize=8)

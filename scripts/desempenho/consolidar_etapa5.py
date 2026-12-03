@@ -84,6 +84,19 @@ def consolidar(original,repeticao,destino):
     return destino
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--original',type=Path,required=True)
-    p.add_argument('--repeticao',type=Path,required=True);p.add_argument('--saida',type=Path,required=True)
-    a=p.parse_args();consolidar(a.original,a.repeticao,a.saida)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--original',type=Path)
+    p.add_argument('--repeticao',type=Path);p.add_argument('--saida',type=Path,required=True)
+    p.add_argument('--campanhas',type=Path,nargs='+',help='Campanhas APP-08 com repeticoes/tentativas explicitas.')
+    p.add_argument('--p95-aceitavel-ms',type=float,default=50)
+    p.add_argument('--sem-figuras',action='store_true')
+    a=p.parse_args()
+    if a.campanhas:
+        if a.original or a.repeticao:p.error('Escolha --campanhas ou o modo historico --original/--repeticao.')
+        from analise_campanha import publicar
+        publicar(a.campanhas,a.saida,a.p95_aceitavel_ms,not a.sem_figuras)
+    else:
+        if not a.original or not a.repeticao:p.error('Informe --campanhas ou --original e --repeticao.')
+        if analise.ler(a.original/'campanha.json').get('versao',0)>=4:
+            from analise_campanha import publicar
+            publicar([a.original,a.repeticao],a.saida,a.p95_aceitavel_ms,not a.sem_figuras)
+        else:consolidar(a.original,a.repeticao,a.saida)

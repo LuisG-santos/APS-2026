@@ -106,9 +106,11 @@ def evento_tempos(d,limite_ms):
     degradou=any(w['falhas'] or (w['sucessos']>=20 and w['p95_ms'] is not None and w['p95_ms']>limite_ms)
                  for w in graficos.agregar(depois,max(float(r['fim_s']) for r in d['http']),5) if w['fim_s']>t)
     return {'eventos':eventos,'inicio_acao_s':t,'ate_substituto_pronto_s':substituto,
-            'ate_patamar_normal_s':normal-t if normal is not None else None,'patamar_ms':limite_ms,
+            'ate_patamar_normal_s':normal-t if degradou and normal is not None else None,
+            'confirmacao_estabilidade_s':normal-t if not degradou and normal is not None else None,'patamar_ms':limite_ms,
             'degradacao_apos_evento':degradou,'versoes':versoes,'coexistencia_observada':coexistiu,
-            'antes_evento':graficos.estatisticas(antes_evento,15),'falhas_apos_evento':sum(r['resultado']!='sucesso' for r in depois)}
+            'estado_recuperacao':('nao_aplicavel_sem_degradacao' if not degradou else 'observada' if normal is not None else 'nao_observada'),
+            'antes_evento':graficos.estatisticas(antes_evento,min(15,max(t,0))),'falhas_apos_evento':sum(r['resultado']!='sucesso' for r in depois)}
 
 
 def hpa_tempos(d,limite_ms):
@@ -116,30 +118,33 @@ def hpa_tempos(d,limite_ms):
     obs=[o for o in d['observacoes'] if not o.get('erro')]
     eventos={}
     for o in obs:
-        for e in o['eventos_hpa']:
+        for e in o.get('eventos_hpa',[]):
             if not e['hora']:continue
             hora=datetime.fromisoformat(e['hora'].replace('Z','+00:00'))
             if hora>=inicio:eventos[e['hora']]=e
     primeira=min(eventos) if eventos else None
-    prontos=next((o for o in obs if o['prontas']>2),None)
-    m=d['metadata'];fim_envios=sum(e['duracao_s'] for e in m['etapas'] if e['concorrencia_por_api'])
+    minimo=d.get('hpa_config',{}).get('spec',{}).get('minReplicas')
+    if minimo is None:minimo=next((r.get('replicas_prontas') for r in d['metadata'].get('kubernetes_inicial',[]) if r.get('replicas_prontas') is not None),obs[0]['prontas'] if obs else None)
+    prontos=next((o for o in obs if minimo is not None and o['prontas']>minimo),None)
+    m=d['metadata'];fim_envios=graficos.fim_envios(m)
     reducao=next((o for o in obs if o['monotonico_s']-d['origem']>=fim_envios and o['desejadas']<max([p['desejadas'] for p in obs if p['monotonico_s']<o['monotonico_s']] or [2])),None)
     t_decisao=(datetime.fromisoformat(primeira.replace('Z','+00:00'))-inicio).total_seconds() if primeira else None
+    if t_decisao is not None:prontos=next((o for o in obs if minimo is not None and o['prontas']>minimo and o['monotonico_s']-d['origem']>=t_decisao),None)
     janelas=graficos.agregar(d['http'],m['observado_s'],5)
     degradadas=[w for w in janelas if w['falhas'] or
                 (w['sucessos']>=20 and w['p95_ms'] is not None and w['p95_ms']>limite_ms)]
     primeira_degradacao=degradadas[0]['fim_s'] if degradadas else None
     normal=recuperar_patamar(d['http'],max(t_decisao or 0,primeira_degradacao),limite_ms) if primeira_degradacao is not None else None
     def linha(nome,t,hora=None):
-        if t is None:return {'evento':nome,'tempo_s':None,'hora_utc':hora,'replicas':None,'cpu_percentual_request':None,'p95_ms':None}
-        decisao=re.search(r'New size:\s*(\d+)',(eventos.get(primeira) or {}).get('mensagem','')) if nome=='primeira_decisao' else None
+        if t is None:return {'evento':nome,'tempo_s':None,'hora_utc':hora,'replicas':None,'desejadas':None,'prontas':None,'cpu_percentual_request':None,'p95_ms':None}
+        decisao=re.search(r'New size:\s*(\d+)',((eventos.get(primeira) or {}).get('mensagem') or '')) if nome=='primeira_decisao' else None
         tamanho=int(decisao.group(1)) if decisao else 0
         o=next((o for o in obs if o['monotonico_s']-d['origem']>=t and o['desejadas']>=tamanho),obs[-1] if obs else {})
         metricas=(o.get('hpa') or {}).get('currentMetrics',[])
         cpu=next((m['resource'].get('current',{}).get('averageUtilization') for m in metricas if m.get('resource',{}).get('name')=='cpu'),None)
         lat=[float(r['duracao_ms']) for r in d['http'] if max(0,t-5)<=float(r['fim_s'])<t and r['resultado']=='sucesso']
         return {'evento':nome,'tempo_s':t,'hora_utc':hora or o.get('hora_utc'),'hora_amostra_utc':o.get('hora_utc'),'replicas':o.get('prontas'),
-                'desejadas':o.get('desejadas'),'cpu_percentual_request':cpu,'p95_ms':graficos.percentis(lat)['p95_ms']}
+                'desejadas':o.get('desejadas'),'prontas':o.get('prontas'),'cpu_percentual_request':cpu,'p95_ms':graficos.percentis(lat)['p95_ms']}
     linha_tempo=[linha('inicio_carga',0,m['inicio_carga_utc']),linha('primeira_decisao',t_decisao,primeira),
                  linha('novos_pods_prontos',prontos['monotonico_s']-d['origem'] if prontos else None),
                  linha('patamar_aceitavel',normal),linha('fim_envios',fim_envios),
@@ -147,9 +152,10 @@ def hpa_tempos(d,limite_ms):
     return {'inicio_carga_utc':m['inicio_carga_utc'],'primeira_decisao':eventos.get(primeira),
             'primeira_decisao_s':t_decisao,'primeiros_novos_prontos_s':prontos['monotonico_s']-d['origem'] if prontos else None,
             'primeiros_novos_prontos_utc':prontos['hora_utc'] if prontos else None,'patamar_aceitavel_s':normal,
+            'atraso_decisao_ate_prontidao_s':prontos['monotonico_s']-d['origem']-t_decisao if prontos and t_decisao is not None else None,
             'houve_degradacao':bool(degradadas),'primeira_degradacao_fim_s':primeira_degradacao,
             'fim_envios_s':fim_envios,'primeira_reducao_s':reducao['monotonico_s']-d['origem'] if reducao else None,
-            'replicas_max_desejadas':max([o['desejadas'] for o in obs] or [0]),'replicas_max_prontas':max([o['prontas'] for o in obs] or [0]),
+            'replicas_max_desejadas':max([o['desejadas'] for o in obs],default=None),'replicas_max_prontas':max([o['prontas'] for o in obs],default=None),
             'linha_tempo':linha_tempo,
             'criterio':f'P95 <= {limite_ms} ms, >=20 sucessos, nenhum erro, em duas janelas consecutivas de 5 s. Nao comprova recuperacao se nao houve degradacao previa.'}
 
@@ -199,19 +205,23 @@ def grafico_temporal(plt,pasta,d,limite_ms):
         axs[1].annotate('fim dos envios',(fim_envios,1),xycoords=('data','axes fraction'),xytext=(-3,-10),
                         textcoords='offset points',fontsize=6,ha='right')
     for ax in axs:ax.grid(alpha=.2)
-    fig.suptitle('Etapa 5 | '+pasta.name+' | dados reais; janelas sem amostras não têm percentis',fontsize=11)
+    fig.suptitle('Etapa 5 | '+pasta.name+' | janelas sem amostras nao tem percentis',fontsize=11)
     fig.savefig(pasta/'experimento.png',dpi=140);plt.close(fig)
 
 
 def analisar(pasta,limite_ms=50):
+    if ler(pasta/'campanha.json').get('versao',0)>=4:
+        from analise_campanha import analisar as analisar_atual
+        return analisar_atual([pasta],pasta/'analise-app09',limite_ms)
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     campanha=ler(pasta/'campanha.json');dados={}
+    descarte=campanha.get('config',{}).get('aquecimento_comparacao',5)
     for r in campanha['resultados']:
         nome=r['nome']
         if nome=='preparacao':continue
-        d=carregar(pasta/nome,5 if nome.startswith('manual-') or nome in ['sem-cache','com-cache'] else 0)
+        d=carregar(pasta/nome,descarte if nome.startswith('manual-') or nome in ['sem-cache','com-cache'] else 0)
         if not d['relogios']['valido']:
             raise ValueError('Relogios inconsistentes; repetir cenario '+nome+': '+str(d['relogios']))
         d['tempos']=hpa_tempos(d,limite_ms) if nome=='hpa' else evento_tempos(d,limite_ms)
@@ -231,17 +241,17 @@ def analisar(pasta,limite_ms=50):
         axs[1].set_ylabel('Latência (ms)');axs[1].legend()
         axs[2].plot(xs,[d['ganho_medido'] for d in manual],'o-',label='Medido');axs[2].plot(xs,xs,'--',label='Ideal');axs[2].set_ylabel('Ganho sobre 1 réplica');axs[2].legend()
         for ax in axs:ax.set_xlabel('Réplicas');ax.set_xticks(xs);ax.grid(alpha=.2)
-        fig.suptitle('Mesma carga; HPA removido; primeiros 5 s descartados');fig.savefig(pasta/'escala-manual.png',dpi=150);plt.close(fig)
+        fig.suptitle(f'Mesma carga; HPA removido; descarte de analise: {descarte:g} s');fig.savefig(pasta/'escala-manual.png',dpi=150);plt.close(fig)
     if all(n0 in dados for n0 in ['sem-cache','com-cache']):
         fig,axs=plt.subplots(1,3,figsize=(11,4),constrained_layout=True)
         for ax,campo,titulo in zip(axs,['sucessos_por_s','p95_ms','cpu_banco_media_m'],['Sucessos/s','P95 (ms)','CPU banco (m)']):
             ax.bar(['Sem cache','Com cache'],[dados[n0]['stats'][campo] if dados[n0]['stats'][campo] is not None else np.nan for n0 in ['sem-cache','com-cache']]);ax.set_title(titulo);ax.grid(axis='y',alpha=.2)
-        fig.suptitle('Mesmo cadastro e concorrência; TTL 15 s; 5 s iniciais descartados');fig.savefig(pasta/'comparacao-cache.png',dpi=150);plt.close(fig)
+        fig.suptitle(f'Mesmo cadastro/concorrencia; descarte de analise: {descarte:g} s');fig.savefig(pasta/'comparacao-cache.png',dpi=150);plt.close(fig)
     resumo={'manual':manual,**{nome:{'stats':d['stats'],'tempos':d['tempos']} for nome,d in dados.items()},'patamar_ms':limite_ms}
     (pasta/'resumo-experimentos.json').write_text(json.dumps(resumo,ensure_ascii=False,indent=2,allow_nan=False))
-    texto=['# Etapa 5 - experimentos reais','','Consulte `campanha.json`, `ambiente.json`, `comandos.jsonl` e os CSVs de cada cenário. Horários são UTC; durações usam relógio monotônico. Gerador e os dois clusters compartilham a máquina. A referência direta é a execução `manual-1` deste laboratório, pois a topologia/banco diferem da Etapa 4.','',
-           'Escala/cache: primeiros 5 s e respostas que cruzam o fim da janela ficam apenas no bruto. Resiliência, rollout e HPA: todas as tentativas contam, inclusive respostas tardias; a vazão inclui a drenagem final, excluindo a pausa sem novos envios. O JSON informa a duração usada e o total bruto.','','## 5.1 Escala manual','','Hipótese: mais réplicas podem dividir o trabalho, mas banco, gateway e host compartilhados limitam o ganho. Procedimento: mesma concorrência/duração em 1, 2, 4 e 8 réplicas, HPA da API removido; 5 s de aquecimento descartados. Cada configuração tem uma execução; não estimar intervalo de confiança.','','| Réplicas | OK/s | P50 ms | P95 ms | Erros % | Ganho | Ideal | s estimado |','| --- | --- | --- | --- | --- | --- | --- | --- |']
-    for d in manual:texto.append('| '+' | '.join([str(d['replicas']),n(d['sucessos_por_s']),n(d['p50_ms']),n(d['p95_ms']),n(d['erros_percentual']),n(d['ganho_medido']),str(d['replicas']),n(d['fracao_serial_estimada'],3)])+' |')
+    texto=['# Etapa 5 - analise dos CSVs','','Consulte `campanha.json`, `ambiente.json`, `comandos.jsonl` e os CSVs de cada cenário. Horários são UTC; durações usam relógio monotônico. Gerador e os dois clusters compartilham a máquina. A referência direta é a execução `manual-1` deste laboratório, pois a topologia/banco diferem da Etapa 4.','',
+           'Escala/cache: o descarte de analise configurado e respostas que cruzam o fim da janela ficam apenas no bruto. Resiliência, rollout e HPA: todas as tentativas contam, inclusive respostas tardias; a vazão inclui a drenagem final, excluindo a pausa sem novos envios. O JSON informa a duração usada e o total bruto.','','## 5.1 Escala manual','','Hipótese: mais réplicas podem dividir o trabalho, mas banco, gateway e host compartilhados limitam o ganho. Procedimento: mesma concorrência/duração em 1, 2, 4 e 8 réplicas, HPA da API removido; descarte declarado na analise. Cada configuração tem uma execução; não estimar intervalo de confiança.','','| Réplicas | OK/s | P50 ms | P95 ms | Erros % | Ganho | Ideal | s estimado |','| --- | --- | --- | --- | --- | --- | --- | --- |']
+    for d in manual:texto.append('| '+' | '.join([str(d['replicas']),n(d['sucessos_por_s']),n(d['p50_ms']),n(d['p95_ms']),graficos.formatar_percentual(d['erros_percentual']),n(d['ganho_medido']),str(d['replicas']),n(d['fracao_serial_estimada'],3)])+' |')
     texto+=['','[Gráfico de ganho e latência](escala-manual.png). `s=(1/G-1/N)/(1-1/N)` é ajuste ilustrativo da lei de Amdahl; células vazias indicam estimativa fora de [0,1], que não deve ser forçada. Disputa, fila e variação violam o modelo ideal. Compare recursos.csv antes de atribuir o gargalo.']
     if manual:
         ultimo=manual[-1]
@@ -250,21 +260,21 @@ def analisar(pasta,limite_ms=50):
         if nome.startswith('manual-'):continue
         s=d['stats'];t=d['tempos']
         arquivo_http='http.csv' if (pasta/nome/'http.csv').exists() else 'http.csv.gz'
-        texto+=['','## '+nome,'',f"Total: {s['total']} tentativas; {s['falhas']} falhas; {n(s['sucessos_por_s'])} OK/s; P95 {n(s['p95_ms'])} ms; erros {n(s['erros_percentual'])}%.",
+        texto+=['','## '+nome,'',f"Total: {s['total']} tentativas; {s['falhas']} falhas; {n(s['sucessos_por_s'])} OK/s; P95 {n(s['p95_ms'])} ms; erros {graficos.formatar_percentual(s['erros_percentual'])}%.",
                 '',f'[Gráfico com eventos]({nome}/experimento.png) · [Análise e tempos]({nome}/analise.json) · [CSV original]({nome}/{arquivo_http})','']
         if nome=='hpa':
-            texto+=[f"Hipótese: a rampa aciona o HPA por CPU; novas réplicas demoram a ficar prontas e a latência pode não melhorar se o banco/gateway limitar. Rampa 1 até a concorrência configurada em 120 s, patamar 120 s e 180 s sem novos envios. HPA original: mínimo 2/máximo 10; sobe até 1 pod/30 s e redução com janela de 120 s.",
+            texto+=[f"Hipótese: a rampa aciona o HPA por CPU; novas réplicas demoram a ficar prontas e a latência pode não melhorar se o banco/gateway limitar. Etapas executadas: {json.dumps(d['metadata']['etapas'],ensure_ascii=False)}. Configuracao HPA e politicas devem ser conferidas em hpa-config.json.",
                     '', '| Evento | Instante após início s |','| --- | --- |',f"| Primeira decisão SuccessfulRescale | {n(t['primeira_decisao_s'])} |",f"| Primeiros novos pods prontos | {n(t['primeiros_novos_prontos_s'])} |",f"| Patamar P95 aceitável observado | {n(t['patamar_aceitavel_s'])} |",f"| Fim dos envios | {n(t['fim_envios_s'])} |",f"| Primeira redução observada | {n(t['primeira_reducao_s'])} |",'',f"Máximo: {t['replicas_max_desejadas']} desejadas / {t['replicas_max_prontas']} prontas. {t['criterio']}"]
             if not t['houve_degradacao']:
                 texto+=['','O P95 não ultrapassou o patamar declarado nas janelas avaliadas. Assim, não há um evento de retorno à normalidade: essa linha é não aplicável, em vez de receber um tempo zero inventado.']
             elif t['patamar_aceitavel_s'] is None:
                 texto+=['','Houve degradação, mas não foi observado retorno ao patamar no intervalo medido; a ausência de recuperação é um resultado do experimento.']
         elif nome in ['sem-cache','com-cache']:
-            texto += [f"Hipótese: o cache reduz consultas ao banco, com possível ganho de vazão/latência. Mesma lista de sensores, um pod, mesma carga/duração, primeiros 5 s descartados. REDIS_URL vazio desativa o cache; depois remove-se o override e volta o Redis original, TTL 15 s. Checksum do cadastro em dataset-cache.json. CPU média do banco: {n(s['cpu_banco_media_m'])}m."]
+            texto += [f"Hipótese: o cache reduz consultas ao banco, com possível ganho de vazão/latência. Mesma lista de sensores, um pod, mesma carga/duração, descarte de analise {descarte:g} s. REDIS_URL vazio desativa o cache; depois remove-se o override e volta o Redis original; TTL depende da configuracao da versao. Checksum do cadastro em dataset-cache.json. CPU média do banco: {n(s['cpu_banco_media_m'])}m."]
         else:
             hipotese='Um segundo worker recebe o substituto durante manutenção; dependências com volume local permanecem no nó de apoio.' if nome=='node-drenado' else 'O Deployment recria o pod e o Service só admite o substituto após readiness.' if nome=='pod-apagado' else 'maxUnavailable=0 e maxSurge=1 permitem troca sob carga; as versões devem coexistir. preStop aguarda 5 s, exceto no ensaio sem hook.'
-            texto += ['Hipótese: '+hipotese,'',f"Procedimento: dois pods e dois trabalhadores por 150 s (resiliência) ou 120 s (troca); ação após 20 s. Substituto pronto observado em {n(t.get('ate_substituto_pronto_s'))} s após a ação; patamar P95 <= {limite_ms} ms em {n(t.get('ate_patamar_normal_s'))} s, exigindo duas janelas de 5 s, >=20 sucessos/janela e nenhum erro. Medições de prontidão são limites superiores dados pelo polling.",
-                      '',f"Degradação após evento: {t.get('degradacao_apos_evento')}. Coexistência observada: {t.get('coexistencia_observada')}. Contagem por versão: {s['por_versao']}. Se não houve degradação, o tempo de patamar indica confirmação de estabilidade, não indisponibilidade."]
+            texto += ['Hipótese: '+hipotese,'',f"Procedimento registrado: {json.dumps(d['metadata']['etapas'],ensure_ascii=False)}; acao em {n(t.get('inicio_acao_s'))} s. Substituto pronto observado em {n(t.get('ate_substituto_pronto_s'))} s após a ação; patamar P95 <= {limite_ms} ms em {n(t.get('ate_patamar_normal_s'))} s, exigindo duas janelas de 5 s, >=20 sucessos/janela e nenhum erro. Medições de prontidão são limites superiores dados pelo polling.",
+                      '',f"Degradação após evento: {t.get('degradacao_apos_evento')}. Coexistência observada: {t.get('coexistencia_observada')}. Contagem por versão: {s['por_versao']}. Se nao houve degradacao, eventual confirmacao de estabilidade e registrada separadamente; nao e tempo de recuperacao."]
     texto+=['','## Restauração e limites','','O runner restaura o template, número inicial de réplicas e HPA; descordona o nó mesmo em falha/interrupção. Confira estado-final.json e falhas_restauracao em campanha.json. O cluster Docker Desktop original não é alterado. Os volumes do laboratório estão no nó de apoio e não são armazenamento compartilhado/HA; não se testou falha do control-plane/banco.','', 'Os arquivos brutos são preservados, inclusive falhas. Nenhum resultado ausente é substituído por zero. A revisão crítica deve explicar dados contrários à hipótese, em vez de esperar ganho ideal por definição.','']
     if all(k in dados for k in ['sem-cache','com-cache']):
         sem=dados['sem-cache']['stats'];com=dados['com-cache']['stats']
@@ -294,10 +304,22 @@ def publicar(pasta,destino):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('pasta',type=Path);p.add_argument('--p95-aceitavel-ms',type=float,default=50)
     p.add_argument('--publicar',type=Path,help='Destino novo para evidencias selecionadas, sem credenciais.')
+    p.add_argument('--saida',type=Path,help='Destino novo da analise de campanhas APP-08.')
+    p.add_argument('--incluir',type=Path,nargs='*',default=[],help='Campanhas com tentativas substitutas; nao escolher a melhor repeticao.')
+    p.add_argument('--sem-figuras',action='store_true',help='Somente tabelas/JSON da campanha atual.')
     p.add_argument('--auditar',action='store_true',help='Somente confere relogios de cada cenario; nao gera graficos.')
     a=p.parse_args()
     if not math.isfinite(a.p95_aceitavel_ms) or a.p95_aceitavel_ms<=0:p.error('Patamar deve ser positivo e finito.')
-    if a.auditar:
+    versao=ler(a.pasta/'campanha.json').get('versao',0)
+    if versao<4 and (a.incluir or a.saida or a.sem_figuras):p.error('Opcoes de campanhas atuais exigem registros APP-08; nao misturar historicos.')
+    if versao>=4:
+        from analise_campanha import analisar as analisar_atual
+        if a.publicar:p.error('Use --saida para a analise atual; consolidar_etapa5.py exporta brutos permitidos.')
+        if a.auditar:
+            from analise_campanha import auditar as auditar_atual
+            print(json.dumps(auditar_atual([a.pasta,*a.incluir]),ensure_ascii=False,indent=2))
+        else:analisar_atual([a.pasta,*a.incluir],a.saida or a.pasta/'analise-app09',a.p95_aceitavel_ms,not a.sem_figuras)
+    elif a.auditar:
         print(json.dumps(auditar(a.pasta),ensure_ascii=False,indent=2))
     else:
         analisar(a.pasta,a.p95_aceitavel_ms)
